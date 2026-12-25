@@ -1,21 +1,21 @@
 import { useEffect, useState } from 'react';
-import { CalendarDays, Dumbbell, Sparkles, TrendingUp } from 'lucide-react';
+import { Dumbbell, SlidersHorizontal, Sparkles, TrendingUp } from 'lucide-react';
 import { TrainingProvider, useTraining } from './lib/training-store.tsx';
 import { AuthBanner, Toast } from './components/ui/Primitives.tsx';
-import { TodayPage } from './pages/TodayPage.tsx';
-import { PlanningPage } from './pages/PlanningPage.tsx';
+import { WorkoutPage } from './pages/WorkoutPage.tsx';
+import { SetupPage } from './pages/SetupPage.tsx';
 import { ProgressPage, type ProgressSubTab } from './pages/ProgressPage.tsx';
 import { CoachPage, type CoachSubTab } from './pages/CoachPage.tsx';
 
-type AppTab = 'today' | 'planning' | 'progress' | 'coach';
+type AppTab = 'workout' | 'setup' | 'progress' | 'coach';
 
 const NAV_ITEMS: Array<{
   id: AppTab;
   label: string;
   Icon: typeof Dumbbell;
 }> = [
-  { id: 'today', label: 'Séance', Icon: Dumbbell },
-  { id: 'planning', label: 'Planning', Icon: CalendarDays },
+  { id: 'workout', label: 'Entraînement', Icon: Dumbbell },
+  { id: 'setup', label: 'Setup', Icon: SlidersHorizontal },
   { id: 'progress', label: 'Progrès', Icon: TrendingUp },
   { id: 'coach', label: 'Coach IA', Icon: Sparkles },
 ];
@@ -33,7 +33,7 @@ function AppShell() {
     clearNotice,
   } = useTraining();
 
-  const [activeTab, setActiveTab] = useState<AppTab>('today');
+  const [activeTab, setActiveTab] = useState<AppTab>('workout');
   const [progressSubTab, setProgressSubTab] = useState<ProgressSubTab>('stats');
   const [coachSubTab, setCoachSubTab] = useState<CoachSubTab>('chat');
   const [videoExerciseId, setVideoExerciseId] = useState<string | null>(null);
@@ -85,14 +85,20 @@ function AppShell() {
         />
 
         <main className="safe-bottom-content">
-          {activeTab === 'today' ? (
-            <TodayPage
+          {activeTab === 'workout' ? (
+            <WorkoutPage
               onNavigateVideoAnalysis={handleNavigateVideoAnalysis}
-              onNavigatePlanning={() => setActiveTab('planning')}
+              onNavigateSetup={() => setActiveTab('setup')}
+              onNavigateProgress={() => {
+                setProgressSubTab('stats');
+                setActiveTab('progress');
+              }}
             />
           ) : null}
 
-          {activeTab === 'planning' ? <PlanningPage /> : null}
+          {activeTab === 'setup' ? (
+            <SetupPage onLaunchWorkout={() => setActiveTab('workout')} />
+          ) : null}
 
           {activeTab === 'progress' ? (
             <ProgressPage

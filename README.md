@@ -33,7 +33,7 @@ CalisthenicsApp/
 │   ├── data/               # Catalogue (55 exercices) et profils matériel (dont Mode Vacances)
 │   ├── lib/                # Synchronisation, audio/Wake Lock, extraction vidéo, coffre vidéo local
 │   ├── components/         # Composants UI modulaires (workout, planning, analytics, coach, ui)
-│   └── pages/              # Les 4 onglets principaux (Séance, Planning, Progrès, Coach IA)
+│   └── pages/              # Les 4 onglets (Entraînement, Setup, Progrès, Coach IA)
 ├── tests/                  # Tests unitaires (Vitest) et E2E iPhone 15 Pro (Playwright)
 ├── AGENTS.md / GEMINI.md   # Source de vérité pour les agents IA
 ├── firestore.rules         # Règles d'isolation strictes par utilisateur

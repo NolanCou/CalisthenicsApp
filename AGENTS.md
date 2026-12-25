@@ -41,12 +41,12 @@ Ce dépôt héberge une PWA mobile-first de suivi et de programmation **Streetli
 │   │   ├── video-keyframes.ts       # Extraction client-side de 12–16 frames JPEG depuis .MOV iPhone
 │   │   └── form-video-vault.ts      # Coffre IndexedDB local des 15 clips vidéo récents (comparateur ralenti)
 │   ├── components/                  # Composants tactiles modulaires (>= 48px)
-│   │   ├── workout/                 # Séance Live, Check-in, chronos repos & iso, fiche exo
+│   │   ├── workout/                 # Séance guidée, schémas SVG, bilan/notes exos, check-in, chronos
 │   │   ├── planning/                # Semaine interactive (replan 1-tap), mini-log escalade, Bloc/Matériel
 │   │   ├── analytics/               # Stats & Fun, Objectifs, Courbes, Traffic Light, PRs, Labo Forme/Vidéos, Outils
 │   │   ├── coach/                   # Chat diff + Apply/Undo, analyseur vidéo, bilan cycle, coffre clé API
 │   │   └── ui/                      # Primitives accessibles (Dark / Soleil Clair)
-│   └── pages/                       # Les 4 onglets principaux (Today, Planning, Progress, Coach)
+│   └── pages/                       # Les 4 onglets principaux (WorkoutPage, SetupPage, ProgressPage, CoachPage)
 └── tests/
     ├── unit/                        # Tests Vitest exhaustifs sur src/domain/
     └── e2e/                         # Tests Playwright viewport iPhone 15 Pro (393x852)

@@ -18,66 +18,84 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await expect(page.locator('meta[name="viewport"]')).toHaveAttribute('content', /viewport-fit=cover/);
     await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', /apple-touch-icon\.png/);
     await expect(page.locator('h1')).toHaveCount(1);
-    const bodyText = await page.locator('body').innerText();
-    expect(bodyText).not.toMatch(FORBIDDEN_TECH_TERMS);
+    expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
   });
 
-  test('supports live HUD, Express 35m, dynamic week override, add exercise, sheet, isometric & rest timers', async ({ page }) => {
+  test('guided Entraînement flow: lobby -> launch -> 1-exercise stepper -> SVG guide -> swap -> timers -> summary ratings', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('h1')).toHaveCount(1);
+    await expect(page.locator('h1')).toHaveText(/Entraînement/i);
 
-    // Toggle light/sun theme and back
-    const themeToggle = page.locator('#today-theme-toggle-btn');
-    await expect(themeToggle).toBeVisible();
+    // Toggle sun-light theme and back
+    const themeToggle = page.locator('#workout-theme-toggle-btn');
     await themeToggle.click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await themeToggle.click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
-    // Open quick equipment sheet and verify Vacation presets render
-    await page.locator('#today-equipment-pill').click();
+    // Open equipment sheet and check Vacation presets
+    await page.locator('#workout-equipment-pill').click();
     const equipSheet = page.locator('#quick-equipment-sheet');
     await expect(equipSheet).toBeVisible();
     await expect(equipSheet.getByText(/Vacances/i).first()).toBeVisible();
     await equipSheet.locator('button[aria-label="Fermer"]').click();
 
-    // Switch session to Pull & MU to verify dynamic override banner & adapt-week CTA
-    await page.locator('#today-session-choice-pull_force_mu').click();
-    const overrideBanner = page.locator('#today-override-banner');
-    if (await overrideBanner.isVisible()) {
-      await expect(page.locator('#today-adapt-week-btn')).toBeVisible();
-    }
-
-    // Verify Live HUD and Express 35m toggle
-    const liveHud = page.locator('#today-live-hud');
-    await expect(liveHud).toBeVisible();
-    const expressBtn = page.locator('#today-express-toggle-btn');
+    // Switch session in lobby to Push #1 and verify dynamic override / Express toggle
+    await page.locator('#workout-session-choice-push_1_planche_hspu').click();
+    const expressBtn = page.locator('#workout-express-toggle-btn');
     await expect(expressBtn).toBeVisible();
     await expressBtn.click();
     await expect(expressBtn).toHaveAttribute('aria-pressed', 'true');
     await expressBtn.click();
 
-    // Switch view to Push #1 to test exercise sheet and isometric timer modal
-    await page.locator('#today-session-choice-push_1_planche_hspu').click();
-    const firstExerciseBtn = page.locator('button[id^="open-exercise-sheet-"]').first();
-    await expect(firstExerciseBtn).toBeVisible();
-    await firstExerciseBtn.click();
+    // Launch guided active mode
+    await page.locator('#workout-start-btn').click();
+    await expect(page.locator('#workout-active-hud')).toBeVisible();
+    await expect(page.locator('#workout-exercise-stepper')).toBeVisible();
+    await expect(page.locator('#workout-active-exercise-card')).toBeVisible();
+
+    // Open interactive Guide & Schéma sheet and verify SVG diagram + Rep Clean checklist
+    await page.locator('#open-exercise-guide-btn').click();
     const sheet = page.locator('#exercise-detail-sheet');
     await expect(sheet).toBeVisible();
+    await expect(sheet.locator('svg[role="img"]')).toBeVisible();
     await expect(sheet.getByText(/Rep Clean/i).first()).toBeVisible();
+
+    // Switch to Vidéos & Options tab inside sheet and confirm demo link + swap + remove
+    await sheet.locator('#exercise-sheet-tab-actions').click();
+    await expect(sheet.locator('#exercise-sheet-demo-link')).toBeVisible();
     await expect(sheet.locator('#exercise-sheet-remove-today-btn')).toBeVisible();
     await sheet.locator('button[aria-label="Fermer"]').click();
 
-    // Open isometric hold timer modal when available
-    const isoBtn = page.locator('button[id^="set-iso-timer-btn-"]').first();
-    if (await isoBtn.isVisible()) {
-      await isoBtn.click();
-      const isoModal = page.locator('#isometric-timer-modal');
-      await expect(isoModal).toBeVisible();
-      await isoModal.locator('button[aria-label="Fermer"]').click();
-    }
+    // Complete first working set and verify Rest Timer appears
+    const completeSetBtn = page.locator('button[id^="set-complete-btn-"]').first();
+    await expect(completeSetBtn).toBeVisible();
+    await completeSetBtn.click();
+    await expect(page.locator('#rest-timer-bar')).toBeVisible();
+    await page.locator('#rest-timer-skip-btn').click();
 
-    // Verify bottom nav touch target height >= 48px
+    // Advance to next exercise in stepper
+    await page.locator('#workout-next-ex-btn').click();
+
+    // Add free exercise sheet opens cleanly
+    await page.locator('#workout-add-exercise-btn').click();
+    await expect(page.locator('#add-exercise-sheet')).toBeVisible();
+    await page.locator('#add-exercise-sheet button[aria-label="Fermer"]').click();
+
+    // Open Summary view & check difficulty + per-exercise ratings
+    await page.locator('#workout-finish-trigger-btn').click();
+    await expect(page.locator('#workout-summary-view')).toBeVisible();
+    await expect(page.locator('#session-feedback-calibrated')).toBeVisible();
+    await expect(page.locator('#summary-exercise-ratings')).toBeVisible();
+    await expect(page.locator('#session-complete-btn')).toBeVisible();
+
+    // Verify no horizontal overflow on iPhone 15 Pro width
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
+  });
+
+  test('navigates across Setup, Progrès (4 sub-tabs), and Coach IA with zero overflow or jargon', async ({ page }) => {
+    await page.goto('/');
+
+    // Check bottom nav touch targets >= 48px
     const navButtons = page.locator('#bottom-tab-nav button');
     expect(await navButtons.count()).toBe(4);
     for (let i = 0; i < 4; i++) {
@@ -85,72 +103,41 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
       expect(box?.height ?? 0).toBeGreaterThanOrEqual(48);
     }
 
-    // Complete first live working set and verify Rest Timer appears
-    const completeSetBtn = page.locator('button[id^="set-complete-btn-"]').first();
-    if (await completeSetBtn.isVisible()) {
-      await completeSetBtn.click();
-      await expect(page.locator('#rest-timer-bar')).toBeVisible();
-      await page.locator('#rest-timer-skip-btn').click();
-    }
-
-    // Verify "+ Ajouter un exercice libre" sheet opens and closes
-    await page.locator('#today-add-exercise-btn').click();
-    await expect(page.locator('#add-exercise-sheet')).toBeVisible();
-    await page.locator('#add-exercise-sheet button[aria-label="Fermer"]').click();
-
-    // Verify no horizontal overflow on iPhone 15 Pro width
-    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
-  });
-
-  test('navigates across all 4 tabs and Progress sub-tabs (Stats & Fun, Perfs, Forme & Vidéos, Outils)', async ({ page }) => {
-    await page.goto('/');
-
-    // Tab 2: Planning
-    await page.locator('#nav-tab-planning').click();
-    await expect(page.locator('h1')).toHaveCount(1);
-    const planningText = await page.locator('body').innerText();
-    expect(planningText).toMatch(/Escalade|Bloc/i);
-    expect(planningText).toMatch(/Bonus #6/i);
-    expect(planningText).not.toMatch(FORBIDDEN_TECH_TERMS);
+    // Tab 2: Setup (Semaine, Forme & Bloc, Bloc & Matos)
+    await page.locator('#nav-tab-setup').click();
+    await expect(page.locator('h1')).toHaveText(/Setup/i);
+    await expect(page.locator('#setup-today-banner')).toBeVisible();
+    await expect(page.locator('#week-planner-card')).toBeVisible();
+    await page.locator('#setup-subtab-readiness').click();
+    await expect(page.locator('#checkin-card')).toBeVisible();
+    await page.locator('#setup-subtab-gear').click();
+    await expect(page.locator('body')).toContainText(/Vacances/i);
+    expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
 
-    // Tab 3: Progress — default Stats & Fun sub-tab
+    // Tab 3: Progrès (Stats & Fun, Perfs, Forme, Outils)
     await page.locator('#nav-tab-progress').click();
     await expect(page.locator('h1')).toHaveCount(1);
-    const statsText = await page.locator('body').innerText();
-    expect(statsText).toMatch(/Équivalents fun|Jalons|Heures totales/i);
-    expect(statsText).not.toMatch(FORBIDDEN_TECH_TERMS);
-
-    // Sub-tab: Perfs + Stretch toggle
+    expect(await page.locator('body').innerText()).toMatch(/Équivalents fun|Jalons|Heures totales/i);
     await page.locator('#progress-subtab-perfs').click();
-    await expect(page.locator('body')).toContainText(/Stretch/i);
-    const stretchBtn = page.locator('button', { hasText: /Stretch/i }).first();
-    await stretchBtn.click();
+    await page.locator('button', { hasText: /Stretch/i }).first().click();
     await expect(page.locator('body')).toContainText(/90 kg|Straddle/i);
-
-    // Sub-tab: Forme & Vidéos comparator lab
     await page.locator('#progress-subtab-form').click();
     await expect(page.locator('#form-quick-capture-input')).toBeAttached();
-    expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
-
-    // Sub-tab: Outils (plate calculator)
     await page.locator('#progress-subtab-tools').click();
     await expect(page.locator('body')).toContainText(/2,5 kg/i);
+    expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
 
     // Tab 4: Coach IA & Réglages
     await page.locator('#nav-tab-coach').click();
     await expect(page.locator('h1')).toHaveCount(1);
-    expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
-
-    // Video sub-tab renders file input and jump-to-form-lab button
     await page.locator('button', { hasText: /Vidéo/i }).first().click();
     await expect(page.locator('input[type="file"]')).toBeAttached();
     await expect(page.locator('#video-open-form-lab-btn')).toBeVisible();
-
-    // Settings & Vault sub-tab renders key vault password input
     await page.locator('button', { hasText: /Bilan|Réglages/i }).first().click();
     await expect(page.locator('input[type="password"]')).toBeVisible();
+    expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
   });
 

@@ -1,61 +1,50 @@
 # Guide d'utilisation — Apex Calisthenics
 
-Ce guide explique comment tirer le meilleur parti de l'application au quotidien, en gardant une totale liberté d'adaptation selon ta forme, ton emploi du temps et le matériel disponible.
+L'application est organisée en **4 onglets limpides** pensés pour t'accompagner sans jamais te surcharger : **Entraînement · Setup · Progrès · Coach IA**.
 
 ---
 
-## 1. Routine quotidienne (onglet **Séance**)
+## 1. Onglet **Setup** (préparer & adapter sans contrainte)
 
-1. **Check-in 10 secondes** : note ton énergie (1–5) et l'état de tes 4 zones tendineuses (*Épaules, Coudes, Poignets, Doigts*). L'application passe automatiquement en mode **Full Send**, **Standard** ou **Protection** (et lit ton dernier log d'escalade).
-2. **Enchaîner les séries** :
-   - Déplie les **gammes d'échauffement** auto-calculées (`PDC → 40 % → 70 % → 85 %`).
-   - Ajuste la charge ou les reps avec les gros boutons `−` / `+` (≥ 48 px, pensés pour les mains magnésiées).
-   - Valide la série en 1 tap : le **chrono de repos** démarre automatiquement (bips sonores + `-30 s` / `+30 s`).
-   - Sur les tenues statiques (Planche, Handstand, Front Lever), ouvre le **chrono isométrique** dédié (prépa `3 s` ou `5 s`, bips chaque seconde, maintien de l'écran actif).
-3. **Valider `Rep Clean` & RPE** : la progression de `+2,5 kg` ne s'active que lorsque toutes les séries sont *Clean* au sommet de la fourchette avec `RPE ≤ 8,5`. En cas de plateau, un palier **pause basse/haute 1 s** s'insère automatiquement.
-4. **Clôture & durée** : choisis la durée réelle (`35m`, `50m`, `75m`, `90m` ou temps chronométré live), indique ton ressenti (*Trop facile / Calibré / Trop dur*) et dicte tes notes à la voix sur iPhone.
+Tout ce qui entoure ta programmation est regroupé en 3 sous-vues :
+- **Semaine** : planning interactif 7 jours (touche n'importe quel jour pour *Échanger*, marquer *Escalade* ou *Indispo*, ou **affecter une autre séance et rééquilibrer le reste de la semaine**), plus le toggle **Bonus #6** (Front Lever contrôlé + Module A/B/C).
+- **Forme & Bloc** : **Check-in 10 s** (énergie + 4 voyants tendineux), **mini-log escalade 15 s** (impact automatique sur le prochain Pull) et gestion de la **décharge (Deload)**.
+- **Bloc & Matos** : choix du bloc actif (*Planche & HSPU*, *Streetlifting*, *Équilibré*, *Pic / Test 1RM*) et du profil matériel (*Salle Street*, *Parc*, *Maison*, *Vacances — Barre seule / Aucun matériel*, ou profil perso).
+
+Un bandeau **Aujourd'hui** en haut te permet à tout moment de toucher **Lancer →** pour démarrer directement la séance prévue.
 
 ---
 
-## 2. Modularité totale : adapter sa semaine sans contrainte
+## 2. Onglet **Entraînement** (guidé, interactif, 1 exo à la fois)
 
-- **Tu veux faire une autre séance aujourd'hui ?**
-  Sur l'onglet **Séance**, sélectionne simplement la pastille souhaitée (*Pull & MU*, *Push #1*, *Push #2*, *Bonus #6*). Un bandeau te propose en 1 tap **"Adapter ma semaine automatiquement"** : les séances restantes sont replacées sur les jours libres suivants tout en évitant deux gros Push consécutifs et un Pull lourd juste après un bloc dévers.
-- **Tu as peu de temps ?**
-  Active le bouton **Express 35m** dans la barre live : le volume accessoire et les temps de repos sont resserrés automatiquement pour boucler l'essentiel proprement.
-- **Tu veux modifier le contenu d'une séance ?**
-  - Utilise **`+ Série` / `− Série`** directement sur chaque carte exercice.
-  - Appuie sur **`+ Ajouter un exercice libre`** en bas de séance pour piocher dans les 55 exercices.
-  - Ouvre la **Fiche exercice** pour **Swapper aujourd'hui**, **Retirer de cette séance**, **Épingler**, **Exclure définitivement** ou **Analyser en vidéo**.
-- **Vacances ou matériel occupé ?**
-  Touche le badge matériel en haut de **Séance** (ou dans **Planning**) pour basculer instantanément vers *Parc*, *Maison*, *Vacances — Barre seule*, *Vacances — Aucun matériel* ou un profil personnalisé.
-
----
-
-## 3. Escalade, Bonus #6 & Deload (onglet **Planning**)
-
-- **Semaine interactive** : touche n'importe quel jour pour *Échanger* 2 jours en 1 tap, le marquer *Escalade* ou *Indispo*, ou **affecter une séance et rééquilibrer le reste de la semaine**.
-- **Mini-log escalade (15 s)** : enregistre durée, intensité `/10`, style (*Physique/Dévers* vs *Technique/Dalle*) et état *Doigts / Coudes*. Une séance dévers intense protège automatiquement ton prochain Pull.
-- **Séance Bonus #6** : activable/désactivable chaque semaine. Elle contient toujours un bloc **Front Lever contrôlé** (jamais à l'échec) + 1 module au choix :
-  - **A** : Skill HS + Mobilité Straddle + Compression
-  - **B** : Rappel Dips volume propre
-  - **C** : Explosivité MU + Préhab
-- **Décharge (Deload)** : recommandée toutes les 5–6 semaines ; déclenchable maintenant, décalable d'1 semaine ou réinitialisable si tu sors déjà de vacances/pause.
+Fini la longue liste interminable de séries à faire défiler :
+1. **Écran de lancement clair** : tu vois en un coup d'œil la séance prévue par ton Setup, le nombre d'exercices et la durée estimée. Tu peux :
+   - toucher **Lancer l'entraînement** immédiatement,
+   - activer le mode **Express (~40 min)** si tu es pressé,
+   - choisir une **autre séance** à la place (avec bouton *Adapter la semaine* en 1 tap),
+   - parcourir l'aperçu compact des exercices.
+2. **Mode actif (1 exercice à la fois)** :
+   - Barre supérieure compacte avec **chrono live (`mm:ss`)**, progression `X/Y séries`, `% Rep Clean` et bouton **Terminer**.
+   - **Rail d'exercices en haut** (`1`, `2`, `3`…) avec coche verte dès qu'un exercice est terminé, plus **`+ Exo`** pour ajouter librement n'importe quel exercice du catalogue.
+   - Bouton **`Guide & Schéma`** : ouvre un panneau interactif avec **schéma biomécanique SVG**, repères sans marquage au sol, **checklist « Rep Clean » cochable**, conseils et muscles sollicités.
+   - Bouton **`Changer`** : ouvre l'onglet *Vidéos & Options* avec tes clips récents déjà enregistrés sur cet exercice, lien démo vidéo YouTube, analyse IA, **remplacement instantané**, épinglage, retrait du jour ou exclusion.
+   - **Chronos intégrés** : chrono de repos automatique à chaque série validée (`-30 s / +30 s`), chrono isométrique dédié (`3 s / 5 s` de prépa, bips audio, maintien écran actif).
+   - Boutons **`− Série` / `+ Série`** et navigation **`Précédent / Suivant`**.
+3. **Bilan de fin de séance** : résumé chiffré (durée, séries, `% Clean`, volume/isométrie), choix rapide de la durée réelle, **difficulté ressentie** (*Trop facile / Calibré / Trop dur*), **avis sur chaque exercice** (👍 Favori / Neutre / 👎 À éviter) et notes compatibles dictée vocale iPhone.
 
 ---
 
-## 4. Statistiques, Perfs, Forme & Outils (onglet **Progrès**)
+## 3. Onglet **Progrès** (4 sous-vues)
 
-L'onglet **Progrès** est découpé en 4 sous-vues rapides :
-- **Stats & Fun** : heures cumulées (Street + Escalade), séances réalisées, série active, `% Rep Clean`, tonnage lesté total, temps isométrique cumulé, top 3 exercices, **équivalents ludiques** (voitures soulevées, tours Eiffel grimpées…) et **badges / jalons** à débloquer.
-- **Perfs** : barres vers les 5 objectifs (6 mois / 1 an + toggle **Réalistes / Stretch**), courbes e1RM / `% PDC` / tenues isométriques, matrice des feux tendineux sur 4 semaines et **Mur des PR stricts** (avec badge *Vidéo vérifiée IA*).
-- **Forme & Vidéos** : archive locale de tes 15 clips récents (même sans connexion), courbe de score de forme, enregistrement rapide et **comparateur vidéo Avant / Après côte à côte** avec lecture synchronisée au ralenti (`0.25×` / `0.5×` / `1×`) + comparaison IA en 1 tap.
-- **Outils** : calculateur visuel de ceinture & disques par paliers de `2,5 kg`, journal de poids de corps et Export / Import JSON complet.
+- **Stats & Fun** : heures cumulées (Street + Escalade), séances, série active, `% Rep Clean`, tonnage lesté, isométrie cumulée, **équivalents fun** (voitures soulevées, tour Eiffel en tractions…), répartition, Top exercices et **badges**.
+- **Perfs** : barres vers les 5 objectifs (6 mois / 1 an + toggle **Réalistes / Stretch**), courbes e1RM / `% PDC` / tenues statiques, feux tendineux 4 semaines et **Mur des PR stricts**.
+- **Forme** : coffre local de tes 15 clips vidéo récents, courbe de score de forme, enregistrement rapide et **comparateur vidéo Avant / Après au ralenti (`0,25× / 0,5× / 1×`)** avec comparaison IA.
+- **Outils** : calculateur visuel de ceinture & disques `2,5 kg`, suivi poids de corps et Export / Import JSON.
 
 ---
 
-## 5. Coach IA & Réglages (onglet **Coach IA**)
+## 4. Onglet **Coach IA**
 
-- **Coach Chat** : pose tes questions ou touche une action rapide (*Gêne coude après bloc*, *10 jours vacances barre seule*, *Trop facile aujourd'hui*). Chaque proposition s'affiche en diff clair avec boutons **Appliquer** et **Annuler**.
-- **Analyse Vidéo** : importe un clip `.MOV` / `.MP4` depuis ton iPhone (découpé localement en 12–16 images clés sans envoyer une vidéo lourde). Le verdict `CLEAN / NO-REP / LIMITE` et les correctifs sont archivés automatiquement dans **Progrès → Forme & Vidéos**.
-- **Bilan & Réglages** : bilan de cycle sur 4–5 semaines, gestion des exercices épinglés/exclus, profil athlète, thème **Sombre / Plein soleil** et **Coffre privé** pour ta clé d'accès Coach IA.
+- **Coach Chat** avec propositions structurées (`Appliquer / Annuler`),
+- **Analyse Vidéo** (`.MOV` / `.MP4` découpées localement et archivées automatiquement dans **Progrès → Forme**),
+- **Bilan & Réglages** (bilan de cycle, préférences exercices, profil, thème **Sombre / Plein soleil** et **Coffre privé** de ta clé API).
