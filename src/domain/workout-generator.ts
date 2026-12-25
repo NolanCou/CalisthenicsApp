@@ -643,3 +643,44 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
     updatedAt: new Date().toISOString(),
   };
 }
+
+export function applyExpressModeToSession(session: WorkoutSession): WorkoutSession {
+  const nextExercises = session.exercises.map((block) => {
+    const warmups = block.sets.filter((set) => set.isWarmup);
+    const working = block.sets.filter((set) => !set.isWarmup);
+
+    const maxWorking =
+      block.section === 'main' || block.section === 'bonus_fl'
+        ? Math.min(working.length, 3)
+        : block.section === 'handstand_fresh'
+          ? Math.min(working.length, 2)
+          : Math.min(working.length, 2);
+
+    const trimmedWarmups =
+      block.section === 'main' ? warmups.slice(-2) : warmups.slice(0, 1);
+
+    const trimmedWorking = working.slice(0, maxWorking).map((set) => ({
+      ...set,
+      restSec: set.restSec > 0 ? Math.max(60, Math.round(set.restSec * 0.75)) : 0,
+    }));
+
+    const combined = [...trimmedWarmups, ...trimmedWorking].map((set, idx) => ({
+      ...set,
+      setOrder: idx + 1,
+    }));
+
+    return {
+      ...block,
+      progressionCue: truncate(`Express ~35–45 min · ${block.progressionCue}`, 220),
+      sets: combined.length > 0 ? combined : block.sets,
+    };
+  });
+
+  return {
+    ...session,
+    durationMin: 40,
+    exercises: nextExercises,
+    updatedAt: new Date().toISOString(),
+  };
+}
+

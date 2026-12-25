@@ -1,7 +1,13 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+
 export default defineConfig({
-  testDir: './tests/e2e',
+  testDir: path.resolve(rootDir, 'tests/e2e'),
+  outputDir: path.resolve(rootDir, 'test-results'),
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -21,6 +27,7 @@ export default defineConfig({
   },
   webServer: {
     command: 'node server.js',
+    cwd: rootDir,
     url: 'http://localhost:8080/api/health',
     reuseExistingServer: true,
     timeout: 20_000,

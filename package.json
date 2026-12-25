@@ -7,14 +7,14 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "dev": "vite",
-    "dev:server": "tsc -p tsconfig.server.json && node server.js",
-    "build": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json && vite build",
+    "dev": "vite --config config/vite.config.ts",
+    "dev:server": "tsc -p config/tsconfig.server.json && node server.js",
+    "build": "tsc -p tsconfig.json --noEmit && tsc -p config/tsconfig.server.json && vite build --config config/vite.config.ts",
     "start": "node server.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
-    "lint": "eslint src server tests firestore.rules",
-    "test": "vitest run",
-    "test:e2e": "playwright test"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p config/tsconfig.server.json --noEmit",
+    "lint": "eslint -c config/eslint.config.js src server tests firestore.rules",
+    "test": "vitest run --config config/vitest.config.ts",
+    "test:e2e": "playwright test -c config/playwright.config.ts"
   },
   "dependencies": {
     "@google/genai": "^1.30.0",

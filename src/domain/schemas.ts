@@ -325,6 +325,7 @@ export const WorkoutSessionSchema = z.object({
   mode: ReadinessModeSchema,
   bonusModule: BonusModuleSchema.optional(),
   isDeload: z.boolean(),
+  durationMin: z.number().int().min(5).max(360).optional(),
   exercises: z.array(PlannedExerciseBlockSchema).min(1).max(16),
   postFeedback: SessionFeedbackSchema.optional(),
   notes: z.string().max(1000).optional(),
@@ -406,6 +407,18 @@ export const AiVideoAnalysisResultSchema = z.object({
   proposedActions: z.array(AiProposedActionSchema).max(4),
 });
 export type AiVideoAnalysisResult = z.infer<typeof AiVideoAnalysisResultSchema>;
+
+export const AiFormComparisonResultSchema = z.object({
+  exerciseId: z.string().min(1).max(120),
+  overallTrend: z.enum(['improved', 'stable', 'regressed']),
+  scoreBefore: z.number().int().min(0).max(100),
+  scoreAfter: z.number().int().min(0).max(100),
+  improvements: z.array(z.string().max(260)).max(5),
+  remainingFixes: z.array(z.string().max(260)).max(5),
+  nextCue: z.string().max(240),
+  summary: z.string().max(600),
+});
+export type AiFormComparisonResult = z.infer<typeof AiFormComparisonResultSchema>;
 
 export const AiCoachResponseSchema = z.object({
   reply: z.string().min(1).max(2000),

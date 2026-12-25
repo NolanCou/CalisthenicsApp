@@ -7,9 +7,11 @@ import { UserAiConfigSchema } from '../src/domain/schemas.js';
 import {
   AnalyzeVideoRequestSchema,
   CoachChatRequestSchema,
+  CompareFormRequestSchema,
   CycleReviewRequestSchema,
   SaveAiKeyRequestSchema,
   analyzeExerciseVideo,
+  compareExerciseForm,
   detectKeyMode,
   generateCycleReview,
   runCoachChat,
@@ -282,6 +284,41 @@ app.post('/api/ai/cycle-review', async (req: Request, res: Response) => {
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
     console.error('Cycle review error:', msg);
+    const formatted = formatUpstreamError(error);
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+app.post('/api/ai/compare-form', async (req: Request, res: Response) => {
+  const decoded = await requireAuth(req, res);
+  if (!decoded) {
+    return;
+  }
+  const resolved = await resolveUserApiKey(decoded.uid);
+  if (!resolved) {
+    res.status(400).json({
+      error:
+        'Aucune clé IA configurée. Ajoute ta clé dans l’onglet Coach pour comparer deux vidéos.',
+      code: 'MISSING_API_KEY',
+    });
+    return;
+  }
+
+  const parsed = CompareFormRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Données de comparaison vidéo invalides.',
+      details: parsed.error.issues.slice(0, 3),
+    });
+    return;
+  }
+
+  try {
+    const result = await compareExerciseForm(resolved.apiKey, parsed.data);
+    res.json(result);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error('Form comparison error:', msg);
     const formatted = formatUpstreamError(error);
     res.status(formatted.status).json({ error: formatted.message });
   }

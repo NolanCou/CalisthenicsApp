@@ -6,6 +6,7 @@ import {
   MapPin,
   Pin,
   ShieldAlert,
+  Trash2,
   Video,
 } from 'lucide-react';
 import { getAlternativeExercises } from '../../domain/index.js';
@@ -28,6 +29,7 @@ interface ExerciseSheetProps {
   onClose: () => void;
   onSetPreference: (exerciseId: string, status: ExercisePreferenceStatus) => Promise<void> | void;
   onSwapToday: (fromExerciseId: string, toExerciseId: string) => void;
+  onRemoveToday?: (exerciseId: string) => void;
   onAnalyzeVideo: (exerciseId: string) => void;
 }
 
@@ -50,6 +52,7 @@ export function ExerciseSheet({
   onClose,
   onSetPreference,
   onSwapToday,
+  onRemoveToday,
   onAnalyzeVideo,
 }: ExerciseSheetProps) {
   const [showAlternatives, setShowAlternatives] = useState(false);
@@ -225,6 +228,22 @@ export function ExerciseSheet({
               ))
             )}
           </div>
+        ) : null}
+
+        {onRemoveToday ? (
+          <Button
+            id="exercise-sheet-remove-today-btn"
+            variant="ghost"
+            fullWidth
+            onClick={() => {
+              onRemoveToday(exercise.id);
+              setShowAlternatives(false);
+              onClose();
+            }}
+          >
+            <Trash2 size={16} />
+            Retirer de cette séance
+          </Button>
         ) : null}
 
         <Button

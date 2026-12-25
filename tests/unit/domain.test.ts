@@ -4,17 +4,21 @@ import {
   STANDARD_PLATES_KG,
   WeeklyScheduleSchema,
   WorkoutSessionSchema,
+  applyExpressModeToSession,
   applyFeedbackModifier,
   calculatePlateLoadout,
   calculateRelativeStrengthPercent,
   computeCheckinMode,
+  computeLifetimeStats,
   computeSkillProgression,
   computeTendonTrafficLight,
   computeWeightedProgression,
   createDefaultAthleteProfile,
   createDefaultClimbingLogs,
   createDefaultEquipmentProfiles,
+  createDefaultPersonalRecords,
   createDefaultTendonCheckins,
+  createDefaultWeeklySchedule,
   estimateStrict1RM,
   evaluateDeloadStatus,
   generateWarmupSets,
@@ -23,6 +27,7 @@ import {
   getAlternativeExercises,
   getSessionTitle,
   isExerciseCompatibleWithEquipment,
+  replanWeekAfterDayOverride,
   resolveExerciseForEquipment,
   roundToIncrement,
   swapScheduleDays,
@@ -1294,3 +1299,222 @@ describe('workout-generator', () => {
     expect(flBonus.every((ex) => !ex.allowedInMainSessions)).toBe(true);
   });
 });
+
+describe('replanWeekAfterDayOverride', () => {
+  it('replaces Monday Push #1 with Pull & MU and moves Push #1 to a valid future open slot', () => {
+    const base = createDefaultWeeklySchedule();
+    const { schedule, changes } = replanWeekAfterDayOverride({
+      schedule: base,
+      dayIndex: 0,
+      newSessionType: 'pull_force_mu',
+      bonusEnabled: false,
+      bonusModule: 'A_hs_mobility_compression',
+      recentClimbingLogs: [],
+    });
+
+    expect(schedule.days[0].sessionType).toBe('pull_force_mu');
+    expect(schedule.days[0].lockedByUser).toBe(true);
+    expect(schedule.days.some((d) => d.sessionType === 'push_1_planche_hspu')).toBe(true);
+    expect(schedule.days.some((d) => d.sessionType === 'push_2_planche_dips')).toBe(true);
+    expect(schedule.days.filter((d) => d.sessionType === 'climbing')).toHaveLength(2);
+    expect(changes.length).toBeGreaterThanOrEqual(2);
+    expect(WeeklyScheduleSchema.parse(schedule)).toBeTruthy();
+  });
+
+  it('preserves past days untouched when overriding Wednesday and places Bonus #6 when enabled', () => {
+    const base = createDefaultWeeklySchedule();
+    const { schedule } = replanWeekAfterDayOverride({
+      schedule: base,
+      dayIndex: 2,
+      newSessionType: 'push_2_planche_dips',
+      bonusEnabled: true,
+      bonusModule: 'C_mu_explosive_prehab',
+      recentClimbingLogs: [],
+    });
+
+    expect(schedule.days[0].sessionType).toBe(base.days[0].sessionType);
+    expect(schedule.days[1].sessionType).toBe('climbing');
+    expect(schedule.days[2].sessionType).toBe('push_2_planche_dips');
+    expect(schedule.days.some((d) => d.sessionType === 'pull_force_mu')).toBe(true);
+  });
+
+  it('handles out-of-range day index gracefully', () => {
+    const base = createDefaultWeeklySchedule();
+    const res = replanWeekAfterDayOverride({
+      schedule: base,
+      dayIndex: 9,
+      newSessionType: 'rest',
+      bonusEnabled: false,
+      bonusModule: 'A_hs_mobility_compression',
+      recentClimbingLogs: [],
+    });
+    expect(res.changes).toEqual([]);
+  });
+});
+
+describe('applyExpressModeToSession', () => {
+  it('trims working sets, warmups, and rest times cleanly with ~40m target duration', () => {
+    const base = generateWorkoutSession({
+      id: 'express-base',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'push_1_planche_hspu',
+      profile: createDefaultAthleteProfile(),
+      equipmentProfile: getPreset('street_gym'),
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+
+    const express = applyExpressModeToSession(base);
+    const totalBaseWorking = base.exercises.reduce(
+      (sum, b) => sum + b.sets.filter((s) => !s.isWarmup).length,
+      0,
+    );
+    const totalExpressWorking = express.exercises.reduce(
+      (sum, b) => sum + b.sets.filter((s) => !s.isWarmup).length,
+      0,
+    );
+
+    expect(express.durationMin).toBe(40);
+    expect(totalExpressWorking).toBeLessThan(totalBaseWorking);
+    expect(WorkoutSessionSchema.parse(express)).toBeTruthy();
+  });
+});
+
+describe('computeLifetimeStats', () => {
+  it('computes hours, tonnage, clean rate, isometric time, fun equivalents, and badges accurately', () => {
+    const sampleSession: WorkoutSession = {
+      id: 'stat-s1',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-24',
+      sessionType: 'pull_force_mu',
+      title: 'Pull Force & MU',
+      blockSnapshot: 'planche_hspu',
+      equipmentProfileIdSnapshot: 'equip-street-gym',
+      mode: 'standard',
+      isDeload: false,
+      durationMin: 90,
+      completedAt: '2026-12-24T19:30:00.000Z',
+      updatedAt: '2026-12-24T19:30:00.000Z',
+      exercises: [
+        {
+          exerciseId: 'weighted-pullup',
+          section: 'main',
+          progressionCue: 'Clean',
+          sets: [
+            {
+              id: 's-1',
+              exerciseId: 'weighted-pullup',
+              setOrder: 1,
+              isWarmup: false,
+              targetLoadKg: 30,
+              actualLoadKg: 30,
+              targetRepsOrSec: 5,
+              actualRepsOrSec: 5,
+              tempoOrPauseTag: 'standard',
+              isClean: true,
+              rpe: 8,
+              restSec: 180,
+              completedAt: '2026-12-24T18:30:00.000Z',
+            },
+            {
+              id: 's-2',
+              exerciseId: 'weighted-pullup',
+              setOrder: 2,
+              isWarmup: false,
+              targetLoadKg: 30,
+              actualLoadKg: 30,
+              targetRepsOrSec: 5,
+              actualRepsOrSec: 5,
+              tempoOrPauseTag: 'standard',
+              isClean: false,
+              rpe: 9,
+              restSec: 180,
+              completedAt: '2026-12-24T18:35:00.000Z',
+            },
+          ],
+        },
+        {
+          exerciseId: 'adv-tuck-planche',
+          section: 'main',
+          progressionCue: 'Protraction',
+          sets: [
+            {
+              id: 's-3',
+              exerciseId: 'adv-tuck-planche',
+              setOrder: 1,
+              isWarmup: false,
+              targetLoadKg: 0,
+              actualLoadKg: 0,
+              targetRepsOrSec: 8,
+              actualRepsOrSec: 8,
+              tempoOrPauseTag: 'strict_iso',
+              isClean: true,
+              rpe: 8,
+              restSec: 180,
+              completedAt: '2026-12-24T18:45:00.000Z',
+            },
+          ],
+        },
+      ],
+    };
+
+    const stats = computeLifetimeStats({
+      sessions: [sampleSession],
+      climbingLogs: createDefaultClimbingLogs(),
+      tendonCheckins: createDefaultTendonCheckins(),
+      personalRecords: createDefaultPersonalRecords(),
+      aiHistory: [
+        {
+          id: 'ai-v1',
+          ownerId: 'preview-athlete',
+          kind: 'video',
+          title: 'Analyse vidéo',
+          promptOrMeta: 'clip',
+          structuredResultJson: JSON.stringify({ verdict: 'clean' }),
+          proposedActions: [],
+          createdAt: '2026-12-24T20:00:00.000Z',
+        },
+      ],
+      catalog: EXERCISE_CATALOG,
+      nowIso: '2026-12-25T12:00:00.000Z',
+    });
+
+    expect(stats.streetHours).toBe(1.5);
+    expect(stats.climbingHours).toBe(4);
+    expect(stats.totalTrainingHours).toBe(5.5);
+    expect(stats.totalWorkingSets).toBe(3);
+    expect(stats.cleanSetsCount).toBe(2);
+    expect(stats.cleanRatePercent).toBe(67);
+    expect(stats.totalAddedTonnageKg).toBe(300);
+    expect(stats.totalIsometricSeconds).toBe(8);
+    expect(stats.formChecksCount).toBe(1);
+    expect(stats.cleanVerdictsCount).toBe(1);
+    expect(stats.avgFormScore).toBe(92);
+    expect(stats.funEquivalents).toHaveLength(4);
+    expect(stats.milestones.length).toBeGreaterThanOrEqual(5);
+    expect(stats.topExercises[0].exerciseId).toBe('weighted-pullup');
+  });
+
+  it('returns clean zero state with zero completed sessions', () => {
+    const stats = computeLifetimeStats({
+      sessions: [],
+      climbingLogs: [],
+      tendonCheckins: [],
+      personalRecords: [],
+      aiHistory: [],
+      catalog: EXERCISE_CATALOG,
+      nowIso: '2026-12-25T12:00:00.000Z',
+    });
+
+    expect(stats.totalTrainingHours).toBe(0);
+    expect(stats.totalSessionsCount).toBe(0);
+    expect(stats.cleanRatePercent).toBe(0);
+    expect(stats.weeklyStreakCount).toBe(0);
+    expect(stats.funEquivalents).toHaveLength(4);
+  });
+});
+

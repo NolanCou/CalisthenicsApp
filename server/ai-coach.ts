@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   AiCoachResponseSchema,
   AiCycleReviewSchema,
+  AiFormComparisonResultSchema,
   AiVideoAnalysisResultSchema,
   AthleteProfileSchema,
   ClimbingLogSchema,
@@ -14,6 +15,7 @@ import {
   WorkoutSessionSchema,
   type AiCoachResponse,
   type AiCycleReview,
+  type AiFormComparisonResult,
   type AiVideoAnalysisResult,
 } from '../src/domain/schemas.js';
 
@@ -581,3 +583,77 @@ Format JSON EXACT attendu :
     AiCycleReviewSchema,
   );
 }
+
+export const CompareFormRequestSchema = z.object({
+  exerciseId: z.string().min(1).max(120),
+  exerciseName: z.string().min(1).max(120),
+  cleanRepChecklist: z.array(z.string().max(220)).min(1).max(8),
+  beforeLabel: z.string().min(1).max(80),
+  afterLabel: z.string().min(1).max(80),
+  beforeFrames: z.array(VideoKeyframeInputSchema).min(2).max(8),
+  afterFrames: z.array(VideoKeyframeInputSchema).min(2).max(8),
+});
+export type CompareFormRequest = z.infer<typeof CompareFormRequestSchema>;
+
+export async function compareExerciseForm(
+  apiKey: string,
+  input: CompareFormRequest,
+): Promise<AiFormComparisonResult> {
+  const checklistText = input.cleanRepChecklist.map((c, i) => `${i + 1}. ${c}`).join('\n');
+
+  const parts: Part[] = [
+    {
+      text: `Compare l'évolution technique sur "${input.exerciseName}" (id: "${input.exerciseId}") entre la vidéo AVANT (${input.beforeLabel}) et la vidéo APRÈS (${input.afterLabel}).
+
+Critères Rep Clean de référence :
+${checklistText}
+
+Les images sont fournies dans l'ordre chronologique : d'abord le lot AVANT, puis le lot APRÈS.
+
+Renvoie EXCLUSIVEMENT du JSON valide correspondant à ce format EXACT :
+{
+  "exerciseId": "${input.exerciseId}",
+  "overallTrend": "improved" | "stable" | "regressed",
+  "scoreBefore": 0..100,
+  "scoreAfter": 0..100,
+  "improvements": ["0 à 5 progrès techniques observés <=260 car."],
+  "remainingFixes": ["0 à 5 points encore perfectibles <=260 car."],
+  "nextCue": "consigne prioritaire courte <=240 car.",
+  "summary": "synthèse motivante et précise de l'évolution <=600 car."
+}`,
+    },
+    { text: `--- LOT AVANT (${input.beforeLabel}) ---` },
+  ];
+
+  for (const frame of input.beforeFrames) {
+    parts.push({ text: `AVANT t=${frame.timestampSec.toFixed(1)}s` });
+    parts.push({
+      inlineData: {
+        mimeType: frame.mimeType,
+        data: frame.base64Data,
+      },
+    });
+  }
+
+  parts.push({ text: `--- LOT APRÈS (${input.afterLabel}) ---` });
+  for (const frame of input.afterFrames) {
+    parts.push({ text: `APRÈS t=${frame.timestampSec.toFixed(1)}s` });
+    parts.push({
+      inlineData: {
+        mimeType: frame.mimeType,
+        data: frame.base64Data,
+      },
+    });
+  }
+
+  return callStructuredGemini(
+    apiKey,
+    {
+      systemInstruction: BASE_COACH_SYSTEM_PROMPT,
+      parts,
+      temperature: 0.15,
+    },
+    AiFormComparisonResultSchema,
+  );
+}
+

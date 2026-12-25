@@ -29,7 +29,13 @@ import {
   type DeloadEvaluation,
   type TendonTrafficLightResult,
 } from '../domain/autoregulation.js';
-import { generateWeeklySchedule, swapScheduleDays } from '../domain/scheduler.js';
+import {
+  generateWeeklySchedule,
+  replanWeekAfterDayOverride,
+  swapScheduleDays,
+  type ScheduleReplanChange,
+} from '../domain/scheduler.js';
+import { computeLifetimeStats, type LifetimeStatsResult } from '../domain/stats.js';
 import {
   DEFAULT_OWNER_ID,
   createDefaultAthleteProfile,
@@ -57,6 +63,7 @@ import type {
   Goal,
   PersonalRecord,
   SessionFeedback,
+  SessionType,
   TendonCheckin,
   TrainingBlock,
   WeeklySchedule,
@@ -171,9 +178,11 @@ export interface TrainingContextValue {
   aiHistory: AiHistoryEntry[];
 
   todaySession: WorkoutSession | null;
+  todayPlannedType: SessionType;
   activeCheckin: TendonCheckin | undefined;
   deloadStatus: DeloadEvaluation;
   tendonSummary: TendonTrafficLightResult;
+  lifetimeStats: LifetimeStatsResult;
 
   aiKeyStatus: AiKeyStatus;
   refreshAiKeyStatus: () => Promise<void>;
@@ -186,6 +195,10 @@ export interface TrainingContextValue {
   toggleBonusSession: (enabled: boolean, bonusModule?: BonusModule) => Promise<boolean>;
   regenerateSchedule: (options?: RegenerateScheduleOptions) => Promise<boolean>;
   swapDays: (dayIndexA: number, dayIndexB: number) => Promise<boolean>;
+  overrideDayAndReplan: (
+    dayIndex: number,
+    newSessionType: SessionType,
+  ) => Promise<ScheduleReplanChange[]>;
   triggerDeload: () => Promise<boolean>;
   snoozeDeload: () => Promise<boolean>;
   skipDeloadReset: () => Promise<boolean>;
@@ -822,6 +835,24 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     [tendonCheckins, climbingLogs],
   );
 
+  const lifetimeStats = useMemo<LifetimeStatsResult>(
+    () =>
+      computeLifetimeStats({
+        sessions: workoutSessions,
+        climbingLogs,
+        tendonCheckins,
+        personalRecords,
+        aiHistory,
+        catalog: EXERCISE_CATALOG,
+      }),
+    [workoutSessions, climbingLogs, tendonCheckins, personalRecords, aiHistory],
+  );
+
+  const todayPlannedType = useMemo<SessionType>(() => {
+    const dayIndex = getScheduleDayIndex();
+    return weeklySchedule.days.find((day) => day.dayIndex === dayIndex)?.sessionType ?? 'rest';
+  }, [weeklySchedule]);
+
   const activeCheckin = useMemo<TendonCheckin | undefined>(() => {
     const todayIso = getTodayIsoDate();
     return tendonCheckins.find((entry) => entry.loggedAt.slice(0, 10) === todayIso);
@@ -1071,6 +1102,54 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       return true;
     },
     [ensureSignedIn, showNotice, weeklySchedule],
+  );
+
+  const overrideDayAndReplan = useCallback(
+    async (
+      dayIndex: number,
+      newSessionType: SessionType,
+    ): Promise<ScheduleReplanChange[]> => {
+      const { schedule: nextSchedule, changes } = replanWeekAfterDayOverride({
+        schedule: weeklySchedule,
+        dayIndex,
+        newSessionType,
+        bonusEnabled: profile.bonusSessionEnabled,
+        bonusModule: profile.bonusModule,
+        recentClimbingLogs: climbingLogs,
+      });
+
+      const current = auth.currentUser ?? userRef.current;
+      if (current) {
+        const scoped: WeeklySchedule = { ...nextSchedule, ownerId: current.uid };
+        try {
+          await setDoc(
+            doc(db, 'weekly_schedules', scopedDocId(current.uid, scoped.id)),
+            stripUndefined(scoped),
+          );
+        } catch (error: unknown) {
+          handleFirestoreError(
+            error,
+            OperationType.WRITE,
+            `weekly_schedules/${scopedDocId(current.uid, scoped.id)}`,
+          );
+        }
+        setWeeklySchedule(scoped);
+      } else {
+        setWeeklySchedule(nextSchedule);
+      }
+
+      if (changes.length > 0) {
+        const summary = changes
+          .slice(0, 3)
+          .map((c) => c.dayLabel)
+          .join(', ');
+        showNotice(`Semaine rééquilibrée (${summary}).`);
+      } else {
+        showNotice('Planning mis à jour.');
+      }
+      return changes;
+    },
+    [climbingLogs, profile.bonusModule, profile.bonusSessionEnabled, showNotice, weeklySchedule],
   );
 
   const triggerDeload = useCallback(async (): Promise<boolean> => {
@@ -1975,9 +2054,11 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     aiHistory,
 
     todaySession,
+    todayPlannedType,
     activeCheckin,
     deloadStatus,
     tendonSummary,
+    lifetimeStats,
 
     aiKeyStatus,
     refreshAiKeyStatus,
@@ -1990,6 +2071,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     toggleBonusSession,
     regenerateSchedule,
     swapDays,
+    overrideDayAndReplan,
     triggerDeload,
     snoozeDeload,
     skipDeloadReset,

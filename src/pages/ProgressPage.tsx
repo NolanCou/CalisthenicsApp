@@ -1,14 +1,29 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { GoalMode } from '../domain/schemas.js';
 import { useTraining } from '../lib/training-store.tsx';
+import { SegmentedTabs } from '../components/ui/Primitives.tsx';
+import { LifetimeStatsCard } from '../components/analytics/LifetimeStatsCard.tsx';
 import { GoalProgressBars } from '../components/analytics/GoalProgressBars.tsx';
 import { StrengthCharts } from '../components/analytics/StrengthCharts.tsx';
 import { TendonTrafficLightGrid } from '../components/analytics/TendonTrafficLightGrid.tsx';
 import { PrWallCard } from '../components/analytics/PrWallCard.tsx';
+import { FormComparisonLab } from '../components/analytics/FormComparisonLab.tsx';
 import { BeltPlateCalculator } from '../components/analytics/BeltPlateCalculator.tsx';
 import { BodyweightAndBackupCard } from '../components/analytics/BodyweightAndBackupCard.tsx';
 
-export function ProgressPage() {
+export type ProgressSubTab = 'stats' | 'perfs' | 'form' | 'tools';
+
+interface ProgressPageProps {
+  initialSubTab?: ProgressSubTab;
+  onSubTabChange?: (tab: ProgressSubTab) => void;
+  onNavigateVideoAnalysis?: (exerciseId: string) => void;
+}
+
+export function ProgressPage({
+  initialSubTab = 'stats',
+  onSubTabChange,
+  onNavigateVideoAnalysis,
+}: ProgressPageProps) {
   const {
     isAuthenticated,
     profile,
@@ -18,15 +33,29 @@ export function ProgressPage() {
     personalRecords,
     tendonCheckins,
     tendonSummary,
+    lifetimeStats,
+    aiHistory,
     catalog,
+    getIdToken,
     updateProfile,
     addPersonalRecord,
     logBodyweight,
     exportBackupJson,
     importBackupJson,
   } = useTraining();
+
+  const [subTab, setSubTab] = useState<ProgressSubTab>(initialSubTab);
   const [previewGoalMode, setPreviewGoalMode] = useState<GoalMode>(profile.goalMode);
   const displayedGoalMode = isAuthenticated ? profile.goalMode : previewGoalMode;
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  function handleTabChange(next: ProgressSubTab) {
+    setSubTab(next);
+    onSubTabChange?.(next);
+  }
 
   return (
     <div id="progress-page" className="space-y-4">
@@ -39,43 +68,75 @@ export function ProgressPage() {
         </h1>
       </header>
 
-      <GoalProgressBars
-        goals={goals}
-        goalMode={displayedGoalMode}
-        onChangeMode={async (goalMode) => {
-          setPreviewGoalMode(goalMode);
-          if (isAuthenticated) {
-            await updateProfile({ goalMode });
-          }
-        }}
+      <SegmentedTabs
+        idPrefix="progress-subtab"
+        value={subTab}
+        onChange={handleTabChange}
+        options={[
+          { value: 'stats', label: 'Stats & Fun' },
+          { value: 'perfs', label: 'Perfs' },
+          { value: 'form', label: 'Forme' },
+          { value: 'tools', label: 'Outils' },
+        ]}
       />
 
-      <StrengthCharts
-        sessions={workoutSessions}
-        personalRecords={personalRecords}
-        bodyweightKg={profile.currentWeightKg}
-      />
+      {subTab === 'stats' ? <LifetimeStatsCard lifetimeStats={lifetimeStats} /> : null}
 
-      <TendonTrafficLightGrid checkins={tendonCheckins} tendonSummary={tendonSummary} />
+      {subTab === 'perfs' ? (
+        <div className="space-y-4">
+          <GoalProgressBars
+            goals={goals}
+            goalMode={displayedGoalMode}
+            onChangeMode={async (goalMode) => {
+              setPreviewGoalMode(goalMode);
+              if (isAuthenticated) {
+                await updateProfile({ goalMode });
+              }
+            }}
+          />
 
-      <PrWallCard
-        records={personalRecords}
-        catalog={catalog}
-        currentWeightKg={profile.currentWeightKg}
-        onAddPr={async (entry) => {
-          await addPersonalRecord(entry);
-        }}
-      />
+          <StrengthCharts
+            sessions={workoutSessions}
+            personalRecords={personalRecords}
+            bodyweightKg={profile.currentWeightKg}
+          />
 
-      <BeltPlateCalculator bodyweightKg={profile.currentWeightKg} />
+          <TendonTrafficLightGrid checkins={tendonCheckins} tendonSummary={tendonSummary} />
 
-      <BodyweightAndBackupCard
-        currentWeightKg={profile.currentWeightKg}
-        bodyweightLogs={bodyweightLogs}
-        onLogBodyweight={logBodyweight}
-        onExportJson={exportBackupJson}
-        onImportJson={importBackupJson}
-      />
+          <PrWallCard
+            records={personalRecords}
+            catalog={catalog}
+            currentWeightKg={profile.currentWeightKg}
+            onAddPr={async (entry) => {
+              await addPersonalRecord(entry);
+            }}
+          />
+        </div>
+      ) : null}
+
+      {subTab === 'form' ? (
+        <FormComparisonLab
+          catalog={catalog}
+          aiHistory={aiHistory}
+          isAuthenticated={isAuthenticated}
+          getIdToken={getIdToken}
+          onJumpToAiAnalyzer={onNavigateVideoAnalysis}
+        />
+      ) : null}
+
+      {subTab === 'tools' ? (
+        <div className="space-y-4">
+          <BeltPlateCalculator bodyweightKg={profile.currentWeightKg} />
+
+          <BodyweightAndBackupCard
+            currentWeightKg={profile.currentWeightKg}
+            bodyweightLogs={bodyweightLogs}
+            onLogBodyweight={logBodyweight}
+            onExportJson={exportBackupJson}
+            onImportJson={importBackupJson}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

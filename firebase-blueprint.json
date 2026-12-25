@@ -144,6 +144,7 @@
         "scheduledDate": { "type": "string", "maxLength": 20 },
         "sessionType": { "type": "string", "maxLength": 40 },
         "title": { "type": "string", "maxLength": 120 },
+        "durationMin": { "type": "number" },
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["id", "ownerId", "scheduledDate", "sessionType", "title", "exercises", "updatedAt"]

@@ -4,7 +4,7 @@ import { TrainingProvider, useTraining } from './lib/training-store.tsx';
 import { AuthBanner, Toast } from './components/ui/Primitives.tsx';
 import { TodayPage } from './pages/TodayPage.tsx';
 import { PlanningPage } from './pages/PlanningPage.tsx';
-import { ProgressPage } from './pages/ProgressPage.tsx';
+import { ProgressPage, type ProgressSubTab } from './pages/ProgressPage.tsx';
 import { CoachPage, type CoachSubTab } from './pages/CoachPage.tsx';
 
 type AppTab = 'today' | 'planning' | 'progress' | 'coach';
@@ -34,6 +34,7 @@ function AppShell() {
   } = useTraining();
 
   const [activeTab, setActiveTab] = useState<AppTab>('today');
+  const [progressSubTab, setProgressSubTab] = useState<ProgressSubTab>('stats');
   const [coachSubTab, setCoachSubTab] = useState<CoachSubTab>('chat');
   const [videoExerciseId, setVideoExerciseId] = useState<string | null>(null);
 
@@ -48,6 +49,15 @@ function AppShell() {
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, [activeTab]);
+
+  useEffect(() => {
+    const onOpenFormLab = () => {
+      setProgressSubTab('form');
+      setActiveTab('progress');
+    };
+    window.addEventListener('apex:open-form-lab', onOpenFormLab);
+    return () => window.removeEventListener('apex:open-form-lab', onOpenFormLab);
+  }, []);
 
   function handleNavigateVideoAnalysis(exerciseId: string) {
     setVideoExerciseId(exerciseId);
@@ -84,7 +94,13 @@ function AppShell() {
 
           {activeTab === 'planning' ? <PlanningPage /> : null}
 
-          {activeTab === 'progress' ? <ProgressPage /> : null}
+          {activeTab === 'progress' ? (
+            <ProgressPage
+              initialSubTab={progressSubTab}
+              onSubTabChange={setProgressSubTab}
+              onNavigateVideoAnalysis={handleNavigateVideoAnalysis}
+            />
+          ) : null}
 
           {activeTab === 'coach' ? (
             <CoachPage

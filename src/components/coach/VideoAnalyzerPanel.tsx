@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Film, Upload, Video, XCircle } from 'lucide-react';
+import { AlertCircle, ArrowRight, CheckCircle2, Film, Upload, Video, XCircle } from 'lucide-react';
 import { extractVideoKeyframes } from '../../lib/video-keyframes.ts';
+import { saveFormVideoClip, updateFormVideoAnalysis } from '../../lib/form-video-vault.ts';
 import {
   AiVideoAnalysisResultSchema,
   type AiHistoryEntry,
@@ -25,15 +26,16 @@ interface VideoAnalyzerPanelProps {
   }) => Promise<AiHistoryEntry | null>;
   onApplyActions: (historyId: string, actions: AiProposedAction[]) => Promise<void>;
   onUndoActions: (historyId: string) => Promise<void>;
+  onNavigateFormLab?: () => void;
 }
 
 const VERDICT_META: Record<
   AiVideoAnalysisResult['verdict'],
-  { label: string; tone: 'ok' | 'danger' | 'warn' }
+  { label: string; tone: 'ok' | 'danger' | 'warn'; score: number }
 > = {
-  clean: { label: 'CLEAN', tone: 'ok' },
-  no_rep: { label: 'NO-REP', tone: 'danger' },
-  borderline: { label: 'LIMITE', tone: 'warn' },
+  clean: { label: 'CLEAN', tone: 'ok', score: 92 },
+  no_rep: { label: 'NO-REP', tone: 'danger', score: 45 },
+  borderline: { label: 'LIMITE', tone: 'warn', score: 70 },
 };
 
 export function VideoAnalyzerPanel({
@@ -44,6 +46,7 @@ export function VideoAnalyzerPanel({
   onRecordEntry,
   onApplyActions,
   onUndoActions,
+  onNavigateFormLab,
 }: VideoAnalyzerPanelProps) {
   const analyzable = catalog.filter(
     (e) => e.category !== 'warmup_mobility' && e.category !== 'prehab',
@@ -53,11 +56,15 @@ export function VideoAnalyzerPanel({
       ? preselectedExerciseId
       : 'adv-tuck-planche',
   );
+  const [loadInput, setLoadInput] = useState('');
+  const [repsInput, setRepsInput] = useState('');
   const [frames, setFrames] = useState<
     Array<{ timestampSec: number; mimeType: 'image/jpeg'; base64Data: string }>
   >([]);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [savedClipId, setSavedClipId] = useState<string | null>(null);
+  const [savedLocalNotice, setSavedLocalNotice] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +82,20 @@ export function VideoAnalyzerPanel({
 
   const selectedExercise = analyzable.find((e) => e.id === exerciseId) ?? analyzable[0];
 
+  function parseOptionalNumber(raw: string): number | undefined {
+    if (raw.trim() === '') return undefined;
+    const val = Number(raw.replace(',', '.'));
+    return Number.isFinite(val) && val >= 0 ? val : undefined;
+  }
+
+  function handleOpenFormLab() {
+    if (onNavigateFormLab) {
+      onNavigateFormLab();
+    } else if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('apex:open-form-lab'));
+    }
+  }
+
   async function handleFileChange(file: File | null) {
     if (!file) return;
     setError(null);
@@ -82,6 +103,8 @@ export function VideoAnalyzerPanel({
     setHistoryEntry(null);
     setApplied(false);
     setUndone(false);
+    setSavedClipId(null);
+    setSavedLocalNotice(false);
     setFileName(file.name);
     setExtracting(true);
     try {
@@ -92,6 +115,31 @@ export function VideoAnalyzerPanel({
       }
       setFrames(extracted.frames);
       setPreviewUrls(extracted.previewDataUrls);
+
+      if (selectedExercise) {
+        const clipId = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const ok = await saveFormVideoClip(
+          {
+            id: clipId,
+            exerciseId: selectedExercise.id,
+            exerciseName: selectedExercise.shortName,
+            capturedAt: new Date().toISOString(),
+            fileName: file.name,
+            durationSec: extracted.durationSec || 5,
+            loadKg: parseOptionalNumber(loadInput),
+            repsOrSec: parseOptionalNumber(repsInput),
+            verdict: 'self_review',
+            formScore: 65,
+            previewDataUrls: extracted.previewDataUrls.slice(0, 8),
+            hasVideoBlob: true,
+          },
+          file,
+        );
+        if (ok) {
+          setSavedClipId(clipId);
+          setSavedLocalNotice(true);
+        }
+      }
     } catch {
       setError('Impossible de lire ce fichier vidéo sur cet appareil. Essaie un court clip MP4/MOV.');
     } finally {
@@ -116,6 +164,9 @@ export function VideoAnalyzerPanel({
         return;
       }
 
+      const loadKg = parseOptionalNumber(loadInput);
+      const repsOrSec = parseOptionalNumber(repsInput);
+
       const res = await fetch('/api/ai/analyze-video', {
         method: 'POST',
         headers: {
@@ -126,6 +177,7 @@ export function VideoAnalyzerPanel({
           exerciseId: selectedExercise.id,
           exerciseName: selectedExercise.name,
           cleanRepChecklist: selectedExercise.cleanRepChecklist,
+          ...(loadKg !== undefined ? { loadKg } : {}),
           frames,
         }),
       });
@@ -151,6 +203,45 @@ export function VideoAnalyzerPanel({
         proposedActions: parsed.data.proposedActions,
       });
       setHistoryEntry(saved);
+
+      const checklistPassed = parsed.data.checklistFindings.filter((item) => item.passed).length;
+      const checklistTotal = parsed.data.checklistFindings.length;
+      const formScore = VERDICT_META[parsed.data.verdict].score;
+
+      if (savedClipId) {
+        await updateFormVideoAnalysis(savedClipId, {
+          verdict: parsed.data.verdict,
+          formScore,
+          checklistPassed,
+          checklistTotal,
+          technicalPoints: parsed.data.technicalPoints,
+          aiHistoryId: saved?.id,
+        });
+      } else {
+        const clipId = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const ok = await saveFormVideoClip({
+          id: clipId,
+          exerciseId: selectedExercise.id,
+          exerciseName: selectedExercise.shortName,
+          capturedAt: new Date().toISOString(),
+          fileName: fileName ?? 'clip-analyse.mp4',
+          durationSec: Math.max(1, frames[frames.length - 1]?.timestampSec ?? 5),
+          loadKg,
+          repsOrSec,
+          verdict: parsed.data.verdict,
+          formScore,
+          checklistPassed,
+          checklistTotal,
+          technicalPoints: parsed.data.technicalPoints,
+          aiHistoryId: saved?.id,
+          previewDataUrls: previewUrls.slice(0, 8),
+          hasVideoBlob: false,
+        });
+        if (ok) {
+          setSavedClipId(clipId);
+          setSavedLocalNotice(true);
+        }
+      }
     } catch {
       setError('Erreur réseau lors de l’analyse vidéo.');
     } finally {
@@ -195,6 +286,57 @@ export function VideoAnalyzerPanel({
             </select>
           </div>
 
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label
+                htmlFor="video-load-input"
+                className="mb-1 block text-[11px] font-bold"
+                style={{ color: 'var(--muted)' }}
+              >
+                Charge (kg, opt.)
+              </label>
+              <input
+                id="video-load-input"
+                type="number"
+                step="0.5"
+                min="0"
+                placeholder="ex: 30"
+                value={loadInput}
+                onChange={(e) => setLoadInput(e.target.value)}
+                className="font-mono-num min-h-[48px] w-full rounded-xl border px-3 text-sm"
+                style={{
+                  backgroundColor: 'var(--surface-muted)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--ink)',
+                }}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="video-reps-input"
+                className="mb-1 block text-[11px] font-bold"
+                style={{ color: 'var(--muted)' }}
+              >
+                Reps / Durée (s, opt.)
+              </label>
+              <input
+                id="video-reps-input"
+                type="number"
+                step="1"
+                min="0"
+                placeholder="ex: 5"
+                value={repsInput}
+                onChange={(e) => setRepsInput(e.target.value)}
+                className="font-mono-num min-h-[48px] w-full rounded-xl border px-3 text-sm"
+                style={{
+                  backgroundColor: 'var(--surface-muted)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--ink)',
+                }}
+              />
+            </div>
+          </div>
+
           <label
             htmlFor="video-file-input"
             className="flex min-h-[76px] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed p-4 text-center"
@@ -230,11 +372,14 @@ export function VideoAnalyzerPanel({
 
           {previewUrls.length > 0 ? (
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--muted)' }}>
                   <Film size={14} />
                   {previewUrls.length} images extraites
                 </span>
+                {savedLocalNotice ? (
+                  <Badge tone="ok">Sauvegardé sur cet appareil</Badge>
+                ) : null}
               </div>
               <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
                 {previewUrls.map((src, idx) => (
@@ -260,6 +405,16 @@ export function VideoAnalyzerPanel({
           >
             <Video size={18} />
             {analyzing ? 'Analyse de la technique...' : 'Analyser la vidéo'}
+          </Button>
+
+          <Button
+            id="video-open-form-lab-btn"
+            variant="secondary"
+            fullWidth
+            onClick={handleOpenFormLab}
+          >
+            <span>Comparer avec mes anciennes vidéos</span>
+            <ArrowRight size={16} />
           </Button>
 
           {error ? (

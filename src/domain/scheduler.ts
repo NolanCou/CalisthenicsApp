@@ -308,3 +308,239 @@ export function swapScheduleDays(
     updatedAt: new Date().toISOString(),
   };
 }
+
+export interface ScheduleReplanChange {
+  dayIndex: number;
+  dayLabel: ScheduleDaySlot['dayLabel'];
+  from: ScheduleDaySlot['sessionType'];
+  to: ScheduleDaySlot['sessionType'];
+}
+
+export interface ReplanWeekParams {
+  schedule: WeeklySchedule;
+  dayIndex: number;
+  newSessionType: ScheduleDaySlot['sessionType'];
+  bonusEnabled: boolean;
+  bonusModule: BonusModule;
+  recentClimbingLogs: ClimbingLog[];
+}
+
+export function replanWeekAfterDayOverride(params: ReplanWeekParams): {
+  schedule: WeeklySchedule;
+  changes: ScheduleReplanChange[];
+} {
+  const {
+    schedule,
+    dayIndex,
+    newSessionType,
+    bonusEnabled,
+    bonusModule,
+    recentClimbingLogs,
+  } = params;
+
+  if (dayIndex < 0 || dayIndex > 6) {
+    return { schedule, changes: [] };
+  }
+
+  const nextDays: ScheduleDaySlot[] = schedule.days.map((day) => ({ ...day }));
+  const targetSlot = nextDays.find((day) => day.dayIndex === dayIndex);
+  if (!targetSlot) {
+    return { schedule, changes: [] };
+  }
+
+  // Lock the overridden day to the user's chosen session.
+  targetSlot.sessionType = newSessionType;
+  targetSlot.lockedByUser = true;
+  targetSlot.unavailable = false;
+  if (newSessionType === 'bonus_6') {
+    targetSlot.bonusModule = bonusModule;
+  } else {
+    delete targetSlot.bonusModule;
+  }
+  targetSlot.rationale =
+    newSessionType === 'rest'
+      ? 'Repos choisi manuellement — semaine rééquilibrée.'
+      : 'Séance choisie manuellement — reste de la semaine adapté.';
+
+  // Past days (0..dayIndex-1) stay intact; future locked climbing/unavailable days stay intact.
+  const lockedSessionTypes = new Set<ScheduleDaySlot['sessionType']>();
+  const climbingSet = new Set<number>();
+  const futureOpenDays: number[] = [];
+
+  for (const slot of nextDays) {
+    if (slot.sessionType === 'climbing') {
+      climbingSet.add(slot.dayIndex);
+    }
+    if (slot.dayIndex <= dayIndex) {
+      lockedSessionTypes.add(slot.sessionType);
+    } else if (slot.sessionType === 'climbing' || slot.unavailable) {
+      lockedSessionTypes.add(slot.sessionType);
+    } else {
+      futureOpenDays.push(slot.dayIndex);
+    }
+  }
+
+  // Determine which core sessions still need to be placed in future open days.
+  const coreOrder: ScheduleDaySlot['sessionType'][] = [
+    'push_1_planche_hspu',
+    'pull_force_mu',
+    'push_2_planche_dips',
+  ];
+  const remainingToPlace = coreOrder.filter((type) => !lockedSessionTypes.has(type));
+  const shouldPlaceBonus = bonusEnabled && !lockedSessionTypes.has('bonus_6');
+
+  // Clear future open days first before optimal reassignment.
+  const assigned = new Map<number, ScheduleDaySlot['sessionType']>();
+  for (const slot of nextDays) {
+    if (!futureOpenDays.includes(slot.dayIndex)) {
+      assigned.set(slot.dayIndex, slot.sessionType);
+    }
+  }
+
+  const fixedPushDays = (type: ScheduleDaySlot['sessionType']) =>
+    nextDays
+      .filter((slot) => !futureOpenDays.includes(slot.dayIndex) && slot.sessionType === type)
+      .map((slot) => slot.dayIndex);
+
+  let bestAssignment = new Map<number, ScheduleDaySlot['sessionType']>();
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  const permute = (
+    idx: number,
+    usedOpen: Set<number>,
+    current: Map<number, ScheduleDaySlot['sessionType']>,
+  ) => {
+    if (idx === remainingToPlace.length) {
+      let score = 0;
+      const push1Days = [
+        ...fixedPushDays('push_1_planche_hspu'),
+        ...Array.from(current.entries())
+          .filter(([, t]) => t === 'push_1_planche_hspu')
+          .map(([d]) => d),
+      ];
+      const push2Days = [
+        ...fixedPushDays('push_2_planche_dips'),
+        ...Array.from(current.entries())
+          .filter(([, t]) => t === 'push_2_planche_dips')
+          .map(([d]) => d),
+      ];
+      const pullDays = [
+        ...fixedPushDays('pull_force_mu'),
+        ...Array.from(current.entries())
+          .filter(([, t]) => t === 'pull_force_mu')
+          .map(([d]) => d),
+      ];
+
+      for (const p1 of push1Days) {
+        for (const p2 of push2Days) {
+          const dist = cyclicDistance(p1, p2);
+          if (dist < 2) score += 1000;
+          else if (dist === 2) score += 12;
+        }
+      }
+
+      for (const pull of pullDays) {
+        if (climbingSet.has((pull + 6) % 7)) score += 800;
+        if (climbingSet.has((pull + 1) % 7)) score += 35;
+      }
+
+      // Slight preference for spreading sessions cleanly across available days.
+      const scheduledDays = Array.from(current.keys()).sort((a, b) => a - b);
+      for (let i = 1; i < scheduledDays.length; i += 1) {
+        if (scheduledDays[i] - scheduledDays[i - 1] === 1) {
+          score += 6;
+        }
+      }
+      // Prefer placing unscheduled core sessions slightly earlier than Sunday.
+      for (const d of scheduledDays) {
+        score += d * 0.25;
+      }
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestAssignment = new Map(current);
+      }
+      return;
+    }
+
+    const sessionType = remainingToPlace[idx];
+    if (usedOpen.size === futureOpenDays.length) {
+      // No more open slots available; leave remaining unplaced cleanly.
+      permute(remainingToPlace.length, usedOpen, current);
+      return;
+    }
+    for (const openIdx of futureOpenDays) {
+      if (usedOpen.has(openIdx)) continue;
+      usedOpen.add(openIdx);
+      current.set(openIdx, sessionType);
+      permute(idx + 1, usedOpen, current);
+      current.delete(openIdx);
+      usedOpen.delete(openIdx);
+    }
+  };
+
+  permute(0, new Set<number>(), new Map());
+
+  for (const openIdx of futureOpenDays) {
+    const slot = nextDays.find((day) => day.dayIndex === openIdx);
+    if (!slot) continue;
+    const assignedType = bestAssignment.get(openIdx) ?? 'rest';
+    slot.sessionType = assignedType;
+    slot.lockedByUser = false;
+    delete slot.bonusModule;
+    slot.rationale =
+      assignedType === 'rest'
+        ? 'Repos placé automatiquement après ton ajustement.'
+        : 'Replacé automatiquement pour préserver ta récupération.';
+    assigned.set(openIdx, assignedType);
+  }
+
+  // Place Bonus #6 on the best remaining rest day if enabled and ≥ 1 rest day remains.
+  if (shouldPlaceBonus) {
+    const restCandidates = futureOpenDays.filter((idx) => assigned.get(idx) === 'rest');
+    const totalRestAllDays = nextDays.filter((day) => day.sessionType === 'rest').length;
+    if (restCandidates.length > 0 && totalRestAllDays - 1 >= 1) {
+      const sorted = [...restCandidates].sort((a, b) => {
+        const scoreDay = (d: number) => {
+          let p = 0;
+          if (climbingSet.has((d + 6) % 7)) p += 15;
+          if (assigned.get((d + 6) % 7) === 'pull_force_mu') p += 8;
+          return p - d * 0.2;
+        };
+        return scoreDay(a) - scoreDay(b);
+      });
+      const bonusSlot = nextDays.find((day) => day.dayIndex === sorted[0]);
+      if (bonusSlot) {
+        bonusSlot.sessionType = 'bonus_6';
+        bonusSlot.bonusModule = bonusModule;
+        bonusSlot.rationale = defaultRationaleForSession('bonus_6', false);
+      }
+    }
+  }
+
+  const changes: ScheduleReplanChange[] = [];
+  for (let i = 0; i < 7; i += 1) {
+    const before = schedule.days[i];
+    const after = nextDays[i];
+    if (before && after && before.sessionType !== after.sessionType) {
+      changes.push({
+        dayIndex: after.dayIndex,
+        dayLabel: after.dayLabel,
+        from: before.sessionType,
+        to: after.sessionType,
+      });
+    }
+  }
+
+  const warnings = validateWeeklySchedule(nextDays, recentClimbingLogs);
+  return {
+    schedule: {
+      ...schedule,
+      days: nextDays,
+      warnings,
+      updatedAt: new Date().toISOString(),
+    },
+    changes,
+  };
+}
+

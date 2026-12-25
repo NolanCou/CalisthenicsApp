@@ -19,6 +19,7 @@ export function PlanningPage() {
     toggleBonusSession,
     regenerateSchedule,
     swapDays,
+    overrideDayAndReplan,
     triggerDeload,
     snoozeDeload,
     skipDeloadReset,
@@ -44,6 +45,9 @@ export function PlanningPage() {
         }}
         onRegenerate={async (climbingDayIndices, unavailableDayIndices) => {
           await regenerateSchedule({ climbingDayIndices, unavailableDayIndices });
+        }}
+        onOverrideDayAndReplan={async (dayIndex, newSessionType) => {
+          await overrideDayAndReplan(dayIndex, newSessionType);
         }}
       />
 

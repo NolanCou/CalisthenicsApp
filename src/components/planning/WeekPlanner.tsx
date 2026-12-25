@@ -9,15 +9,30 @@ import {
   Slash,
 } from 'lucide-react';
 import { validateWeeklySchedule } from '../../domain/index.js';
-import type { ClimbingLog, ScheduleDaySlot, WeeklySchedule } from '../../domain/schemas.js';
+import type {
+  ClimbingLog,
+  ScheduleDaySlot,
+  SessionType,
+  WeeklySchedule,
+} from '../../domain/schemas.js';
 import { Badge, Button, Card, SectionHeader } from '../ui/Primitives.tsx';
 import { SESSION_TYPE_LABELS } from '../ui/domain-labels.ts';
+
+const OVERRIDE_OPTIONS: Array<{ type: SessionType; label: string }> = [
+  { type: 'push_1_planche_hspu', label: 'Push #1' },
+  { type: 'push_2_planche_dips', label: 'Push #2' },
+  { type: 'pull_force_mu', label: 'Pull & MU' },
+  { type: 'bonus_6', label: 'Bonus #6' },
+  { type: 'climbing', label: 'Escalade' },
+  { type: 'rest', label: 'Repos' },
+];
 
 interface WeekPlannerProps {
   schedule: WeeklySchedule;
   climbingLogs: ClimbingLog[];
   onSwapDays: (dayIndexA: number, dayIndexB: number) => Promise<void> | void;
   onRegenerate: (climbingDays: number[], unavailableDays: number[]) => Promise<void> | void;
+  onOverrideDayAndReplan: (dayIndex: number, newSessionType: SessionType) => Promise<void> | void;
 }
 
 export function WeekPlanner({
@@ -25,6 +40,7 @@ export function WeekPlanner({
   climbingLogs,
   onSwapDays,
   onRegenerate,
+  onOverrideDayAndReplan,
 }: WeekPlannerProps) {
   const [selectedSwapDay, setSelectedSwapDay] = useState<number | null>(null);
   const [editingDay, setEditingDay] = useState<ScheduleDaySlot | null>(null);
@@ -91,6 +107,16 @@ export function WeekPlanner({
     }
   }
 
+  async function handleOverrideDay(dayIndex: number, newSessionType: SessionType) {
+    setBusy(true);
+    try {
+      await onOverrideDayAndReplan(dayIndex, newSessionType);
+      setEditingDay(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleAutoOptimize() {
     setBusy(true);
     try {
@@ -103,7 +129,7 @@ export function WeekPlanner({
   }
 
   return (
-    <Card id="week-planner-card">
+    <Card id="week-planner-card" className="surface-card">
       <SectionHeader
         title="Semaine interactive"
         subtitle={
@@ -223,37 +249,80 @@ export function WeekPlanner({
               </button>
 
               {isEditing && selectedSwapDay === null ? (
-                <div className="mt-2 grid grid-cols-3 gap-2 pb-1">
-                  <Button
-                    id={`week-day-swap-${day.dayIndex}`}
-                    variant="skill"
-                    disabled={busy}
-                    onClick={() => setSelectedSwapDay(day.dayIndex)}
-                    className="px-2 text-xs"
+                <div
+                  className="surface-card mt-2 space-y-2.5 rounded-2xl border p-3"
+                  style={{
+                    backgroundColor: 'var(--surface-elevated)',
+                    borderColor: 'var(--border)',
+                  }}
+                >
+                  <div className="grid grid-cols-3 gap-2">
+                    <Button
+                      id={`week-day-swap-${day.dayIndex}`}
+                      variant="skill"
+                      disabled={busy}
+                      onClick={() => setSelectedSwapDay(day.dayIndex)}
+                      className="px-2 text-xs"
+                    >
+                      <ArrowLeftRight size={14} />
+                      Échanger
+                    </Button>
+                    <Button
+                      id={`week-day-climb-${day.dayIndex}`}
+                      variant={day.sessionType === 'climbing' ? 'primary' : 'secondary'}
+                      disabled={busy}
+                      onClick={() => void handleToggleClimbing(day.dayIndex)}
+                      className="px-2 text-xs"
+                    >
+                      <Mountain size={14} />
+                      Escalade
+                    </Button>
+                    <Button
+                      id={`week-day-unavail-${day.dayIndex}`}
+                      variant={day.unavailable ? 'danger' : 'secondary'}
+                      disabled={busy}
+                      onClick={() => void handleToggleUnavailable(day.dayIndex)}
+                      className="px-2 text-xs"
+                    >
+                      <Slash size={14} />
+                      Indispo
+                    </Button>
+                  </div>
+
+                  <div
+                    className="border-t pt-2.5"
+                    style={{ borderColor: 'var(--border)' }}
                   >
-                    <ArrowLeftRight size={14} />
-                    Échanger
-                  </Button>
-                  <Button
-                    id={`week-day-climb-${day.dayIndex}`}
-                    variant={day.sessionType === 'climbing' ? 'primary' : 'secondary'}
-                    disabled={busy}
-                    onClick={() => void handleToggleClimbing(day.dayIndex)}
-                    className="px-2 text-xs"
-                  >
-                    <Mountain size={14} />
-                    Escalade
-                  </Button>
-                  <Button
-                    id={`week-day-unavail-${day.dayIndex}`}
-                    variant={day.unavailable ? 'danger' : 'secondary'}
-                    disabled={busy}
-                    onClick={() => void handleToggleUnavailable(day.dayIndex)}
-                    className="px-2 text-xs"
-                  >
-                    <Slash size={14} />
-                    Indispo
-                  </Button>
+                    <p
+                      className="text-[11px] font-bold uppercase tracking-wider"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      Affecter &amp; rééquilibrer la semaine
+                    </p>
+                    <div className="mt-2 grid grid-cols-3 gap-1.5">
+                      {OVERRIDE_OPTIONS.map((opt) => {
+                        const isCurrent = !day.unavailable && day.sessionType === opt.type;
+                        return (
+                          <button
+                            key={opt.type}
+                            id={`week-override-${day.dayIndex}-${opt.type}`}
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={isCurrent}
+                            onClick={() => void handleOverrideDay(day.dayIndex, opt.type)}
+                            className="flex min-h-[48px] items-center justify-center rounded-xl border px-2 text-xs font-bold transition-colors disabled:opacity-45"
+                            style={{
+                              backgroundColor: isCurrent ? 'var(--accent)' : 'var(--surface)',
+                              borderColor: isCurrent ? 'var(--accent)' : 'var(--border)',
+                              color: isCurrent ? 'var(--accent-ink)' : 'var(--ink-secondary)',
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               ) : null}
             </div>

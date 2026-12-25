@@ -32,15 +32,19 @@ service cloud.firestore {
     }
 
     function isDocOwner() {
-      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      return isAuthenticated() && resource != null && resource.data.get('ownerId', '') == request.auth.uid;
     }
 
     function isCreatingAsOwner() {
       return isAuthenticated() && request.resource.data.ownerId == request.auth.uid;
     }
 
+    function immutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
     function ownerIdUnchanged() {
-      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerId']);
+      return immutableFieldsUnchanged(['ownerId']);
     }
 
     function isNonEmptyString(val, maxLen) {
@@ -228,7 +232,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'scheduledDate', 'sessionType', 'title',
           'blockSnapshot', 'equipmentProfileIdSnapshot', 'mode', 'bonusModule',
-          'isDeload', 'exercises', 'postFeedback', 'notes', 'startedAt',
+          'isDeload', 'durationMin', 'exercises', 'postFeedback', 'notes', 'startedAt',
           'completedAt', 'updatedAt'
         ])
         && isNonEmptyString(data.id, 120)
@@ -241,6 +245,7 @@ service cloud.firestore {
         && isReadinessMode(data.mode)
         && (!('bonusModule' in data) || isBonusModule(data.bonusModule))
         && data.isDeload is bool
+        && (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 5 && data.durationMin <= 360))
         && data.exercises is list && data.exercises.size() >= 1 && data.exercises.size() <= 16
         && (!('postFeedback' in data) || data.postFeedback in ['too_easy', 'calibrated', 'too_hard'])
         && isOptionalString(data, 'notes', 1000)
@@ -300,8 +305,8 @@ service cloud.firestore {
     match /athlete_profiles/{userId} {
       allow get: if isOwner(userId);
       allow list: if false;
-      allow create: if isOwner(userId) && request.resource.data.ownerId == userId && isValidAthleteProfile(request.resource.data);
-      allow update: if isOwner(userId) && ownerIdUnchanged() && isValidAthleteProfile(request.resource.data);
+      allow create: if isOwner(userId) && request.resource.data.ownerId == userId && request.resource.data.id == userId && isValidAthleteProfile(request.resource.data);
+      allow update: if isOwner(userId) && request.resource.data.ownerId == userId && immutableFieldsUnchanged(['ownerId', 'id']) && isValidAthleteProfile(request.resource.data);
       allow delete: if isOwner(userId);
     }
 
@@ -368,7 +373,7 @@ service cloud.firestore {
     match /ai_history/{docId} {
       allow get, list, delete: if isDocOwner();
       allow create: if isCreatingAsOwner() && isValidAiHistoryEntry(request.resource.data);
-      allow update: if isDocOwner() && ownerIdUnchanged() && isValidAiHistoryEntry(request.resource.data);
+      allow update: if isDocOwner() && immutableFieldsUnchanged(['ownerId', 'createdAt']) && isValidAiHistoryEntry(request.resource.data);
     }
 
     // Server-owned private AI key vault: client SDK never reads or writes directly.

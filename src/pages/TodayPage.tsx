@@ -1,25 +1,37 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   BatteryCharging,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Dumbbell,
   Luggage,
+  Minus,
   Moon,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
   Sun,
   TrendingUp,
+  X,
+  Zap,
 } from 'lucide-react';
 import {
+  applyExpressModeToSession,
   generateWarmupSets,
   generateWorkoutSession,
   getSessionTitle,
+  type ScheduleReplanChange,
   type TrainableSessionType,
 } from '../domain/index.js';
 import type {
   Exercise,
   PlannedExerciseBlock,
   SessionFeedback,
+  SessionType,
   WorkoutSession,
   WorkoutSet,
 } from '../domain/schemas.js';
@@ -30,6 +42,7 @@ import {
   BLOCK_LABELS,
   FEEDBACK_LABELS,
   SECTION_LABELS,
+  SESSION_TYPE_LABELS,
   formatWeightKg,
 } from '../components/ui/domain-labels.ts';
 import { CheckInCard } from '../components/workout/CheckInCard.tsx';
@@ -50,6 +63,27 @@ const SESSION_CHOICES: Array<{ type: TrainableSessionType; short: string }> = [
   { type: 'bonus_6', short: 'Bonus #6' },
 ];
 
+const CHANGE_PLAN_OPTIONS: Array<{ type: SessionType; label: string; subtitle: string }> = [
+  { type: 'pull_force_mu', label: 'Pull & MU', subtitle: 'Tirage lourd, Muscle-Up & gainage' },
+  { type: 'push_1_planche_hspu', label: 'Push #1', subtitle: 'Planche force & HSPU' },
+  { type: 'push_2_planche_dips', label: 'Push #2', subtitle: 'Planche dynamique & Dips lestés' },
+  { type: 'bonus_6', label: 'Bonus #6', subtitle: 'Module technique & préhab' },
+  { type: 'climbing', label: 'Escalade', subtitle: 'Bloc aujourd’hui, tirage écarté automatiquement' },
+  { type: 'rest', label: 'Repos', subtitle: 'Récupération tendineuse, séances reportées' },
+];
+
+const DURATION_PRESETS = [35, 50, 75, 90] as const;
+
+type AddExerciseFilter = 'all' | 'push' | 'pull' | 'skill' | 'core_prehab';
+
+const ADD_EXERCISE_FILTERS: Array<{ value: AddExerciseFilter; label: string }> = [
+  { value: 'all', label: 'Tous' },
+  { value: 'push', label: 'Push' },
+  { value: 'pull', label: 'Pull' },
+  { value: 'skill', label: 'HS / Statique' },
+  { value: 'core_prehab', label: 'Core & Préhab' },
+];
+
 const SECTION_ORDER: Array<PlannedExerciseBlock['section']> = [
   'warmup',
   'handstand_fresh',
@@ -57,6 +91,56 @@ const SECTION_ORDER: Array<PlannedExerciseBlock['section']> = [
   'bonus_fl',
   'accessory_core_prehab',
 ];
+
+function formatElapsedMmSs(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+}
+
+function resolveSectionForExercise(exercise: Exercise): PlannedExerciseBlock['section'] {
+  if (exercise.movementPattern === 'warmup') return 'warmup';
+  if (exercise.movementPattern === 'balance_hs') return 'handstand_fresh';
+  if (
+    exercise.movementPattern === 'core_compression' ||
+    exercise.movementPattern === 'prehab_joint'
+  ) {
+    return 'accessory_core_prehab';
+  }
+  return 'main';
+}
+
+function matchesAddFilter(exercise: Exercise, filter: AddExerciseFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'push') {
+    return (
+      exercise.movementPattern === 'horizontal_push_dyn' ||
+      exercise.movementPattern === 'horizontal_push_iso' ||
+      exercise.movementPattern === 'vertical_push' ||
+      exercise.movementPattern === 'weighted_dip_push'
+    );
+  }
+  if (filter === 'pull') {
+    return (
+      exercise.movementPattern === 'explosive_pull' ||
+      exercise.movementPattern === 'vertical_pull' ||
+      exercise.movementPattern === 'front_lever_pull'
+    );
+  }
+  if (filter === 'skill') {
+    return (
+      exercise.movementPattern === 'balance_hs' ||
+      exercise.movementPattern === 'horizontal_push_iso' ||
+      exercise.movementPattern === 'front_lever_pull'
+    );
+  }
+  return (
+    exercise.movementPattern === 'core_compression' ||
+    exercise.movementPattern === 'prehab_joint' ||
+    exercise.movementPattern === 'warmup'
+  );
+}
 
 export function TodayPage({
   onNavigateVideoAnalysis,
@@ -72,11 +156,13 @@ export function TodayPage({
     tendonCheckins,
     workoutSessions,
     todaySession,
+    todayPlannedType,
     activeCheckin,
     deloadStatus,
     theme,
     toggleTheme,
     switchEquipmentProfile,
+    overrideDayAndReplan,
     submitCheckin,
     setExercisePreference,
     swapExerciseForToday,
@@ -84,11 +170,28 @@ export function TodayPage({
     completeWorkoutSession,
   } = useTraining();
 
+  const todayDayIndex = useMemo(() => (new Date().getDay() + 6) % 7, []);
+
   const [selectedSessionType, setSelectedSessionType] = useState<TrainableSessionType | null>(null);
   const [draftSession, setDraftSession] = useState<WorkoutSession | null>(todaySession);
+  const [expressMode, setExpressMode] = useState(false);
+  const [preExpressBackup, setPreExpressBackup] = useState<WorkoutSession | null>(null);
   const [showWarmupsMap, setShowWarmupsMap] = useState<Record<string, boolean>>({});
   const [showEquipSheet, setShowEquipSheet] = useState(false);
+  const [showChangePlanSheet, setShowChangePlanSheet] = useState(false);
+  const [showAddExerciseSheet, setShowAddExerciseSheet] = useState(false);
+  const [addExerciseSearch, setAddExerciseSearch] = useState('');
+  const [addExerciseFilter, setAddExerciseFilter] = useState<AddExerciseFilter>('all');
   const [activeExerciseSheet, setActiveExerciseSheet] = useState<Exercise | null>(null);
+  const [adaptingWeek, setAdaptingWeek] = useState(false);
+  const [replanSummary, setReplanSummary] = useState<{
+    message: string;
+    changes: ScheduleReplanChange[];
+  } | null>(null);
+  const [liveNotice, setLiveNotice] = useState<string | null>(null);
+
+  const [sessionMountMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [restTimer, setRestTimer] = useState<{
     seconds: number;
@@ -127,6 +230,9 @@ export function TodayPage({
 
   // Synchronize draft session when todaySession updates (checkin, block change, equipment switch, swap).
   useEffect(() => {
+    setExpressMode(false);
+    setPreExpressBackup(null);
+
     if (selectedSessionType === null) {
       setDraftSession(todaySession);
       if (todaySession?.notes) {
@@ -166,12 +272,34 @@ export function TodayPage({
     activeCheckin,
   ]);
 
+  // Live elapsed timer tick every second during an active session.
+  useEffect(() => {
+    if (!draftSession || draftSession.completedAt) return;
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [draftSession]);
+
+  const elapsedStartMs = useMemo(() => {
+    if (draftSession?.startedAt) {
+      const parsed = Date.parse(draftSession.startedAt);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return sessionMountMs;
+  }, [draftSession?.startedAt, sessionMountMs]);
+
+  const elapsedSeconds = Math.max(0, Math.floor((nowMs - elapsedStartMs) / 1000));
+
   const isVacation =
     activeEquipmentProfile.presetType === 'vacation_bar_only' ||
     activeEquipmentProfile.presetType === 'vacation_none';
 
   const activeSessionType: TrainableSessionType | null =
     selectedSessionType ?? todaySession?.sessionType ?? null;
+
+  const isOverridingPlanned =
+    selectedSessionType !== null && selectedSessionType !== todayPlannedType;
 
   const groupedBlocks = useMemo(() => {
     if (!draftSession) return [];
@@ -182,6 +310,26 @@ export function TodayPage({
         .filter((entry) => entry.block.section === section),
     })).filter((group) => group.items.length > 0);
   }, [draftSession]);
+
+  const filteredAddExercises = useMemo(() => {
+    const query = addExerciseSearch.trim().toLowerCase();
+    return catalog.filter((ex) => {
+      if (!matchesAddFilter(ex, addExerciseFilter)) return false;
+      if (!query) return true;
+      return (
+        ex.name.toLowerCase().includes(query) ||
+        ex.shortName.toLowerCase().includes(query) ||
+        ex.primaryMuscles.some((m) => m.toLowerCase().includes(query))
+      );
+    });
+  }, [catalog, addExerciseSearch, addExerciseFilter]);
+
+  function flashNotice(message: string) {
+    setLiveNotice(message);
+    window.setTimeout(() => {
+      setLiveNotice((prev) => (prev === message ? null : prev));
+    }, 3500);
+  }
 
   function updateSet(
     blockIndex: number,
@@ -228,6 +376,233 @@ export function TodayPage({
     }
   }
 
+  function handleToggleExpressMode() {
+    if (!draftSession) return;
+    if (!expressMode) {
+      setPreExpressBackup(draftSession);
+      setDraftSession(applyExpressModeToSession(draftSession));
+      setExpressMode(true);
+      flashNotice('Mode Express activé : volume ajusté ~35–45 min.');
+      return;
+    }
+
+    if (preExpressBackup) {
+      // Preserve logged completion & actual values from the Express session when restoring.
+      const loggedMap = new Map<string, WorkoutSet>();
+      for (const blk of draftSession.exercises) {
+        for (const s of blk.sets) {
+          if (s.completedAt || s.actualLoadKg !== undefined || s.actualRepsOrSec !== undefined) {
+            loggedMap.set(s.id, s);
+          }
+        }
+      }
+      const restored: WorkoutSession = {
+        ...preExpressBackup,
+        startedAt: draftSession.startedAt ?? preExpressBackup.startedAt,
+        durationMin: undefined,
+        exercises: preExpressBackup.exercises.map((blk) => ({
+          ...blk,
+          sets: blk.sets.map((s) => {
+            const logged = loggedMap.get(s.id);
+            if (!logged) return s;
+            return {
+              ...s,
+              completedAt: logged.completedAt,
+              actualLoadKg: logged.actualLoadKg,
+              actualRepsOrSec: logged.actualRepsOrSec,
+              isClean: logged.isClean,
+              rpe: logged.rpe,
+            };
+          }),
+        })),
+        updatedAt: new Date().toISOString(),
+      };
+      setDraftSession(restored);
+    }
+    setPreExpressBackup(null);
+    setExpressMode(false);
+    flashNotice('Séance complète restaurée.');
+  }
+
+  function handleAddWorkingSet(blockIndex: number) {
+    setDraftSession((prev) => {
+      if (!prev) return prev;
+      const targetBlock = prev.exercises[blockIndex];
+      if (!targetBlock || targetBlock.sets.length >= 12) return prev;
+      const workingSets = targetBlock.sets.filter((s) => !s.isWarmup);
+      const templateSet = workingSets[workingSets.length - 1] ?? targetBlock.sets[targetBlock.sets.length - 1];
+      const exercise = catalogMap.get(targetBlock.exerciseId);
+
+      const newSet: WorkoutSet = {
+        id: `${targetBlock.exerciseId}-extra-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        exerciseId: targetBlock.exerciseId,
+        ...(targetBlock.originalExerciseId
+          ? { originalExerciseId: targetBlock.originalExerciseId }
+          : {}),
+        setOrder: targetBlock.sets.length + 1,
+        isWarmup: false,
+        targetLoadKg: templateSet?.targetLoadKg ?? 0,
+        targetRepsOrSec: templateSet?.targetRepsOrSec ?? exercise?.repRangeMin ?? 5,
+        tempoOrPauseTag: templateSet?.tempoOrPauseTag ?? 'standard',
+        ...(templateSet?.assistanceCue ? { assistanceCue: templateSet.assistanceCue } : {}),
+        isClean: true,
+        restSec: templateSet?.restSec ?? exercise?.defaultRestSec ?? 120,
+      };
+
+      const nextExercises = prev.exercises.map((blk, idx) => {
+        if (idx !== blockIndex) return blk;
+        const reordered = [...blk.sets, newSet].map((s, orderIdx) => ({
+          ...s,
+          setOrder: orderIdx + 1,
+        }));
+        return { ...blk, sets: reordered };
+      });
+
+      return {
+        ...prev,
+        exercises: nextExercises,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+  }
+
+  function handleRemoveWorkingSet(blockIndex: number) {
+    setDraftSession((prev) => {
+      if (!prev) return prev;
+      const targetBlock = prev.exercises[blockIndex];
+      if (!targetBlock) return prev;
+      const workingSets = targetBlock.sets.filter((s) => !s.isWarmup);
+      if (workingSets.length <= 1) return prev;
+
+      // Prefer removing the last uncompleted working set; otherwise remove the last working set.
+      let removeId: string | null = null;
+      for (let i = targetBlock.sets.length - 1; i >= 0; i -= 1) {
+        const s = targetBlock.sets[i];
+        if (!s.isWarmup && !s.completedAt) {
+          removeId = s.id;
+          break;
+        }
+      }
+      if (!removeId) {
+        removeId = workingSets[workingSets.length - 1].id;
+      }
+
+      const nextExercises = prev.exercises.map((blk, idx) => {
+        if (idx !== blockIndex) return blk;
+        const filtered = blk.sets
+          .filter((s) => s.id !== removeId)
+          .map((s, orderIdx) => ({ ...s, setOrder: orderIdx + 1 }));
+        return { ...blk, sets: filtered };
+      });
+
+      return {
+        ...prev,
+        exercises: nextExercises,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+  }
+
+  function handleAddFreeExercise(exercise: Exercise) {
+    if (!draftSession) return;
+    if (draftSession.exercises.length >= 16) {
+      flashNotice('Maximum de 16 exercices atteint pour cette séance.');
+      setShowAddExerciseSheet(false);
+      return;
+    }
+
+    const section = resolveSectionForExercise(exercise);
+    const setsCount = Math.min(12, Math.max(1, exercise.defaultSets));
+    const stamp = Date.now();
+    const sets: WorkoutSet[] = Array.from({ length: setsCount }, (_, idx) => ({
+      id: `${exercise.id}-free-${stamp}-${idx + 1}`,
+      exerciseId: exercise.id,
+      setOrder: idx + 1,
+      isWarmup: false,
+      targetLoadKg: 0,
+      targetRepsOrSec: exercise.repRangeMin,
+      tempoOrPauseTag: exercise.metricType === 'isometric_sec' ? 'strict_iso' : 'standard',
+      isClean: true,
+      restSec: exercise.defaultRestSec,
+    }));
+
+    const newBlock: PlannedExerciseBlock = {
+      exerciseId: exercise.id,
+      section,
+      progressionCue: 'Exercice ajouté librement pour cette séance.',
+      sets,
+    };
+
+    setDraftSession((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        exercises: [...prev.exercises, newBlock],
+        updatedAt: new Date().toISOString(),
+      };
+    });
+
+    setShowAddExerciseSheet(false);
+    setAddExerciseSearch('');
+    setAddExerciseFilter('all');
+    flashNotice(`${exercise.shortName} ajouté à la séance.`);
+  }
+
+  function handleRemoveExerciseToday(exerciseId: string) {
+    setDraftSession((prev) => {
+      if (!prev) return prev;
+      if (prev.exercises.length <= 1) {
+        flashNotice('Garde au moins 1 exercice dans la séance.');
+        return prev;
+      }
+      const nextExercises = prev.exercises.filter((blk) => blk.exerciseId !== exerciseId);
+      if (nextExercises.length === prev.exercises.length) return prev;
+      return {
+        ...prev,
+        exercises: nextExercises,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    const ex = catalogMap.get(exerciseId);
+    flashNotice(`${ex?.shortName ?? 'Exercice'} retiré pour aujourd’hui uniquement.`);
+  }
+
+  async function handleAdaptWeek(newType: SessionType) {
+    setAdaptingWeek(true);
+    try {
+      const changes = await overrideDayAndReplan(todayDayIndex, newType);
+      const label = SESSION_TYPE_LABELS[newType].shortLabel;
+      const summaryText =
+        changes.length > 0
+          ? `Semaine rééquilibrée pour ${label} (${changes.length} ajustement${changes.length > 1 ? 's' : ''}).`
+          : `Journée passée sur ${label} — équilibre hebdo déjà respecté.`;
+      setReplanSummary({ message: summaryText, changes });
+      setSelectedSessionType(null);
+      setShowChangePlanSheet(false);
+    } finally {
+      setAdaptingWeek(false);
+    }
+  }
+
+  const effectiveDurationMin = useMemo(() => {
+    if (draftSession?.durationMin) return draftSession.durationMin;
+    if (elapsedSeconds >= 120) {
+      return Math.min(360, Math.max(5, Math.round(elapsedSeconds / 60)));
+    }
+    return expressMode ? 40 : 60;
+  }, [draftSession?.durationMin, elapsedSeconds, expressMode]);
+
+  function handleSelectDuration(minutes: number) {
+    setDraftSession((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        durationMin: minutes,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+  }
+
   async function handleFinishSession() {
     if (!draftSession) return;
     setSaving(true);
@@ -235,6 +610,7 @@ export function TodayPage({
       const ok = await completeWorkoutSession(
         {
           ...draftSession,
+          durationMin: effectiveDurationMin,
           notes: sessionNotes.trim() || undefined,
           postFeedback: feedback,
         },
@@ -253,6 +629,7 @@ export function TodayPage({
     if (!draftSession) return;
     await saveWorkoutSession({
       ...draftSession,
+      durationMin: effectiveDurationMin,
       notes: sessionNotes.trim() || undefined,
       postFeedback: feedback,
     });
@@ -273,6 +650,26 @@ export function TodayPage({
       0,
     );
   }, [draftSession]);
+
+  const cleanPct = useMemo(() => {
+    if (!draftSession) return null;
+    const completed = draftSession.exercises.flatMap((blk) =>
+      blk.sets.filter((s) => !s.isWarmup && Boolean(s.completedAt)),
+    );
+    if (completed.length === 0) return null;
+    const cleanCount = completed.filter((s) => s.isClean).length;
+    return Math.round((cleanCount / completed.length) * 100);
+  }, [draftSession]);
+
+  const progressPct =
+    totalWorkingSetsCount > 0
+      ? Math.min(100, Math.round((completedSetsCount / totalWorkingSetsCount) * 100))
+      : 0;
+
+  const availableEquipmentSet = useMemo(
+    () => new Set(activeEquipmentProfile.availableEquipment),
+    [activeEquipmentProfile.availableEquipment],
+  );
 
   return (
     <div id="today-page" className="space-y-4">
@@ -295,7 +692,7 @@ export function TodayPage({
           type="button"
           onClick={toggleTheme}
           aria-label={theme === 'dark' ? 'Passer en mode clair plein soleil' : 'Passer en mode sombre'}
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border"
+          className="surface-card flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border"
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--border)',
@@ -312,7 +709,7 @@ export function TodayPage({
           id="today-block-pill"
           type="button"
           onClick={onNavigatePlanning}
-          className="inline-flex min-h-[48px] items-center gap-1.5 rounded-2xl border px-3 text-xs font-bold"
+          className="surface-card inline-flex min-h-[48px] items-center gap-1.5 rounded-2xl border px-3 text-xs font-bold"
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--border)',
@@ -327,7 +724,7 @@ export function TodayPage({
           id="today-equipment-pill"
           type="button"
           onClick={() => setShowEquipSheet(true)}
-          className="inline-flex min-h-[48px] items-center gap-1.5 rounded-2xl border px-3 text-xs font-bold"
+          className="surface-card inline-flex min-h-[48px] items-center gap-1.5 rounded-2xl border px-3 text-xs font-bold"
           style={{
             backgroundColor: isVacation ? 'var(--warn-soft)' : 'var(--surface)',
             borderColor: isVacation ? 'var(--warn)' : 'var(--border)',
@@ -337,20 +734,150 @@ export function TodayPage({
           {isVacation ? <Luggage size={14} /> : <Dumbbell size={14} style={{ color: 'var(--skill)' }} />}
           {activeEquipmentProfile.name}
         </button>
-
-        {totalWorkingSetsCount > 0 ? (
-          <div
-            className="font-mono-num inline-flex min-h-[48px] items-center rounded-2xl border px-3 text-xs font-extrabold"
-            style={{
-              backgroundColor: 'var(--surface)',
-              borderColor: 'var(--border)',
-              color: 'var(--accent)',
-            }}
-          >
-            {completedSetsCount}/{totalWorkingSetsCount} séries
-          </div>
-        ) : null}
       </div>
+
+      {/* Live HUD Strip */}
+      {draftSession ? (
+        <section
+          id="today-live-hud"
+          className="surface-card space-y-2.5 rounded-3xl border p-3.5"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--border)',
+          }}
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className="h-2 flex-1 overflow-hidden rounded-full"
+              style={{ backgroundColor: 'var(--surface-muted)' }}
+              role="progressbar"
+              aria-valuenow={progressPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Progression des séries"
+            >
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${progressPct}%`,
+                  backgroundColor: 'var(--accent)',
+                }}
+              />
+            </div>
+            <span
+              className="font-mono-num shrink-0 text-xs font-extrabold"
+              style={{ color: 'var(--accent)' }}
+            >
+              {completedSetsCount}/{totalWorkingSetsCount} séries
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <div
+                className="flex min-h-[48px] items-center gap-1.5 rounded-2xl border px-3"
+                style={{
+                  backgroundColor: 'var(--surface-muted)',
+                  borderColor: 'var(--border)',
+                }}
+              >
+                <Clock size={14} style={{ color: 'var(--skill)' }} className="shrink-0" />
+                <span
+                  className="font-mono-num text-xs font-extrabold"
+                  style={{ color: 'var(--ink)' }}
+                >
+                  {formatElapsedMmSs(elapsedSeconds)}
+                </span>
+              </div>
+
+              <div
+                className="flex min-h-[48px] items-center gap-1.5 rounded-2xl border px-3"
+                style={{
+                  backgroundColor:
+                    cleanPct === null
+                      ? 'var(--surface-muted)'
+                      : cleanPct >= 85
+                        ? 'var(--ok-soft)'
+                        : 'var(--warn-soft)',
+                  borderColor:
+                    cleanPct === null
+                      ? 'var(--border)'
+                      : cleanPct >= 85
+                        ? 'transparent'
+                        : 'var(--warn)',
+                }}
+              >
+                <span
+                  className="font-mono-num text-xs font-extrabold"
+                  style={{
+                    color:
+                      cleanPct === null
+                        ? 'var(--muted)'
+                        : cleanPct >= 85
+                          ? 'var(--ok)'
+                          : 'var(--warn)',
+                  }}
+                >
+                  {cleanPct === null ? '—' : `${cleanPct}%`}
+                </span>
+                <span
+                  className="text-[11px] font-bold"
+                  style={{
+                    color:
+                      cleanPct === null
+                        ? 'var(--muted)'
+                        : cleanPct >= 85
+                          ? 'var(--ok)'
+                          : 'var(--warn)',
+                  }}
+                >
+                  Clean
+                </span>
+              </div>
+            </div>
+
+            <button
+              id="today-express-toggle-btn"
+              type="button"
+              aria-pressed={expressMode}
+              onClick={handleToggleExpressMode}
+              className="inline-flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-2xl border px-3 text-xs font-extrabold transition-colors"
+              style={{
+                backgroundColor: expressMode ? 'var(--accent)' : 'var(--surface-elevated)',
+                borderColor: expressMode ? 'var(--accent)' : 'var(--border)',
+                color: expressMode ? 'var(--accent-ink)' : 'var(--ink)',
+              }}
+            >
+              <Zap size={14} />
+              Express 35m
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Brief live feedback notice */}
+      {liveNotice ? (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-xs font-semibold"
+          style={{
+            backgroundColor: 'var(--surface-elevated)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--ink)',
+          }}
+        >
+          <span>{liveNotice}</span>
+          <button
+            type="button"
+            aria-label="Fermer le message"
+            onClick={() => setLiveNotice(null)}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+            style={{ color: 'var(--muted)' }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      ) : null}
 
       {/* Deload banner */}
       {profile.deloadActive || deloadStatus.shouldRecommendDeload ? (
@@ -372,7 +899,7 @@ export function TodayPage({
         </div>
       ) : null}
 
-      {/* Session selector pills */}
+      {/* Session selector pills + Change plan button */}
       <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
         {SESSION_CHOICES.map((choice) => {
           const isSelected = activeSessionType === choice.type;
@@ -400,7 +927,112 @@ export function TodayPage({
             </button>
           );
         })}
+
+        <button
+          id="today-change-plan-btn"
+          type="button"
+          onClick={() => setShowChangePlanSheet(true)}
+          className="inline-flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-2xl border px-3 text-xs font-bold"
+          style={{
+            backgroundColor: 'var(--surface-elevated)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--skill)',
+          }}
+        >
+          <CalendarClock size={14} />
+          Changer
+        </button>
       </div>
+
+      {/* Dynamic Session Override Banner */}
+      {isOverridingPlanned && selectedSessionType ? (
+        <div
+          id="today-override-banner"
+          className="surface-card space-y-2.5 rounded-2xl border p-3.5"
+          style={{
+            backgroundColor: 'var(--skill-soft)',
+            borderColor: 'var(--skill)',
+          }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-xs font-bold leading-snug" style={{ color: 'var(--ink)' }}>
+              Prévu aujourd’hui :{' '}
+              <span style={{ color: 'var(--skill)' }}>
+                {SESSION_TYPE_LABELS[todayPlannedType].shortLabel}
+              </span>{' '}
+              → Tu fais{' '}
+              <span style={{ color: 'var(--accent)' }}>
+                {SESSION_TYPE_LABELS[selectedSessionType].shortLabel}
+              </span>{' '}
+              ?
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowChangePlanSheet(true)}
+              className="shrink-0 text-[11px] font-bold underline"
+              style={{ color: 'var(--skill)' }}
+            >
+              Escalade / Repos
+            </button>
+          </div>
+          <Button
+            id="today-adapt-week-btn"
+            variant="primary"
+            fullWidth
+            disabled={adaptingWeek}
+            onClick={() => void handleAdaptWeek(selectedSessionType)}
+          >
+            <RefreshCw size={15} className={adaptingWeek ? 'animate-spin' : ''} />
+            {adaptingWeek ? 'Rééquilibrage...' : 'Adapter ma semaine automatiquement'}
+          </Button>
+        </div>
+      ) : null}
+
+      {/* Replan Changes Summary */}
+      {replanSummary ? (
+        <div
+          id="today-replan-summary"
+          className="surface-card space-y-2 rounded-2xl border p-3"
+          style={{
+            backgroundColor: 'var(--ok-soft)',
+            borderColor: 'var(--ok)',
+          }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 text-xs font-bold" style={{ color: 'var(--ok)' }}>
+              <Sparkles size={15} className="mt-0.5 shrink-0" />
+              <span>{replanSummary.message}</span>
+            </div>
+            <button
+              type="button"
+              aria-label="Fermer le résumé"
+              onClick={() => setReplanSummary(null)}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+              style={{ color: 'var(--ok)' }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          {replanSummary.changes.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {replanSummary.changes.map((ch) => (
+                <span
+                  key={`${ch.dayIndex}-${ch.to}`}
+                  className="rounded-lg border px-2 py-1 text-[11px] font-semibold"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--ink-secondary)',
+                  }}
+                >
+                  {ch.dayLabel} : {SESSION_TYPE_LABELS[ch.from].shortLabel} →{' '}
+                  {SESSION_TYPE_LABELS[ch.to].shortLabel}
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* 10s check-in */}
       <CheckInCard
@@ -414,7 +1046,7 @@ export function TodayPage({
 
       {/* Rest day or live exercise sections */}
       {!draftSession ? (
-        <Card id="today-rest-card">
+        <Card id="today-rest-card" className="surface-card">
           <h2 className="text-lg font-extrabold" style={{ color: 'var(--ink)' }}>
             Journée de récupération
           </h2>
@@ -470,7 +1102,11 @@ export function TodayPage({
                       : [];
 
                   return (
-                    <Card key={`${block.exerciseId}-${blockIndex}`} id={`exercise-card-${block.exerciseId}`}>
+                    <Card
+                      key={`${block.exerciseId}-${blockIndex}`}
+                      id={`exercise-card-${block.exerciseId}`}
+                      className="surface-card"
+                    >
                       <button
                         id={`open-exercise-sheet-${block.exerciseId}`}
                         type="button"
@@ -584,6 +1220,42 @@ export function TodayPage({
                           />
                         ))}
                       </div>
+
+                      {/* Zero-restriction live set editing */}
+                      <div className="mt-2.5 grid grid-cols-2 gap-2">
+                        <button
+                          id={`remove-set-${block.exerciseId}`}
+                          type="button"
+                          aria-label="Retirer une série"
+                          disabled={workingSets.length <= 1}
+                          onClick={() => handleRemoveWorkingSet(blockIndex)}
+                          className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold disabled:opacity-40"
+                          style={{
+                            backgroundColor: 'var(--surface-muted)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--ink-secondary)',
+                          }}
+                        >
+                          <Minus size={14} />
+                          Série
+                        </button>
+                        <button
+                          id={`add-set-${block.exerciseId}`}
+                          type="button"
+                          aria-label="Ajouter une série"
+                          disabled={block.sets.length >= 12}
+                          onClick={() => handleAddWorkingSet(blockIndex)}
+                          className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold disabled:opacity-40"
+                          style={{
+                            backgroundColor: 'var(--surface-elevated)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--accent)',
+                          }}
+                        >
+                          <Plus size={14} />
+                          Série
+                        </button>
+                      </div>
                     </Card>
                   );
                 })}
@@ -591,14 +1263,66 @@ export function TodayPage({
             );
           })}
 
+          {/* Add any free exercise on the fly */}
+          <Button
+            id="today-add-exercise-btn"
+            variant="secondary"
+            fullWidth
+            size="lg"
+            disabled={draftSession.exercises.length >= 16}
+            onClick={() => setShowAddExerciseSheet(true)}
+            className="surface-card border-dashed"
+            style={{ borderColor: 'var(--border-strong)' }}
+          >
+            <Plus size={18} style={{ color: 'var(--accent)' }} />
+            Ajouter un exercice libre
+          </Button>
+
           {/* Session end feedback & notes */}
-          <Card id="session-finish-card">
+          <Card id="session-finish-card" className="surface-card">
             <h2 className="mb-1 text-base font-extrabold" style={{ color: 'var(--ink)' }}>
               Clôture &amp; ressenti
             </h2>
             <p className="mb-3 text-xs" style={{ color: 'var(--muted)' }}>
               Dicte ou note tes sensations pour affiner automatiquement la prochaine séance.
             </p>
+
+            {/* Editable session duration quick pills */}
+            <div className="mb-3.5">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-xs font-bold" style={{ color: 'var(--ink-secondary)' }}>
+                  Durée de la séance
+                </span>
+                <span
+                  className="font-mono-num text-xs font-extrabold"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  {effectiveDurationMin} min
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {DURATION_PRESETS.map((mins) => {
+                  const active = effectiveDurationMin === mins;
+                  return (
+                    <button
+                      key={mins}
+                      id={`session-duration-${mins}`}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleSelectDuration(mins)}
+                      className="font-mono-num min-h-[48px] rounded-xl border text-xs font-bold transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--accent)' : 'var(--surface-muted)',
+                        borderColor: active ? 'var(--accent)' : 'var(--border)',
+                        color: active ? 'var(--accent-ink)' : 'var(--ink-secondary)',
+                      }}
+                    >
+                      {mins}m
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             <div className="mb-3 grid grid-cols-3 gap-2">
               {(['too_easy', 'calibrated', 'too_hard'] as SessionFeedback[]).map((opt) => {
@@ -697,6 +1421,7 @@ export function TodayPage({
           await setExercisePreference(exId, status);
         }}
         onSwapToday={(fromId, toId) => swapExerciseForToday(fromId, toId)}
+        onRemoveToday={(exId) => handleRemoveExerciseToday(exId)}
         onAnalyzeVideo={(exId) => onNavigateVideoAnalysis(exId)}
       />
 
@@ -732,6 +1457,160 @@ export function TodayPage({
               </button>
             );
           })}
+        </div>
+      </Sheet>
+
+      {/* Change today's plan & auto-rebalance sheet */}
+      <Sheet
+        id="change-plan-sheet"
+        open={showChangePlanSheet}
+        onClose={() => setShowChangePlanSheet(false)}
+        title="Changer la séance du jour"
+        subtitle="Les jours restants de la semaine se rééquilibrent automatiquement."
+      >
+        <div className="space-y-2">
+          {CHANGE_PLAN_OPTIONS.map((opt) => {
+            const isCurrentPlanned = todayPlannedType === opt.type;
+            return (
+              <button
+                key={opt.type}
+                id={`change-plan-option-${opt.type}`}
+                type="button"
+                disabled={adaptingWeek}
+                onClick={() => void handleAdaptWeek(opt.type)}
+                className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-left disabled:opacity-50"
+                style={{
+                  backgroundColor: isCurrentPlanned ? 'var(--accent-soft)' : 'var(--surface-muted)',
+                  borderColor: isCurrentPlanned ? 'var(--accent)' : 'var(--border)',
+                  color: 'var(--ink)',
+                }}
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-extrabold">{opt.label}</p>
+                  <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    {opt.subtitle}
+                  </p>
+                </div>
+                {isCurrentPlanned ? <Badge tone="accent">Prévu</Badge> : null}
+              </button>
+            );
+          })}
+        </div>
+      </Sheet>
+
+      {/* Searchable free exercise adder sheet */}
+      <Sheet
+        id="add-exercise-sheet"
+        open={showAddExerciseSheet}
+        onClose={() => {
+          setShowAddExerciseSheet(false);
+          setAddExerciseSearch('');
+          setAddExerciseFilter('all');
+        }}
+        title="Ajouter un exercice libre"
+        subtitle="Ajoute n’importe quel exercice du catalogue à la séance en cours."
+      >
+        <div className="space-y-3">
+          <div className="relative">
+            <Search
+              size={16}
+              className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2"
+              style={{ color: 'var(--muted)' }}
+            />
+            <input
+              id="add-exercise-search-input"
+              type="search"
+              value={addExerciseSearch}
+              onChange={(e) => setAddExerciseSearch(e.target.value)}
+              placeholder="Rechercher (planche, traction, dips, HS...)"
+              className="min-h-[48px] w-full rounded-2xl border pr-10 pl-10 text-sm font-medium"
+              style={{
+                backgroundColor: 'var(--surface-muted)',
+                borderColor: 'var(--border)',
+                color: 'var(--ink)',
+              }}
+            />
+            {addExerciseSearch ? (
+              <button
+                type="button"
+                aria-label="Effacer la recherche"
+                onClick={() => setAddExerciseSearch('')}
+                className="absolute top-1/2 right-2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl"
+                style={{ color: 'var(--muted)' }}
+              >
+                <X size={15} />
+              </button>
+            ) : null}
+          </div>
+
+          <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            {ADD_EXERCISE_FILTERS.map((f) => {
+              const active = addExerciseFilter === f.value;
+              return (
+                <button
+                  key={f.value}
+                  id={`add-exercise-filter-${f.value}`}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setAddExerciseFilter(f.value)}
+                  className="min-h-[48px] shrink-0 rounded-xl border px-3 text-xs font-bold"
+                  style={{
+                    backgroundColor: active ? 'var(--accent)' : 'var(--surface-muted)',
+                    borderColor: active ? 'var(--accent)' : 'var(--border)',
+                    color: active ? 'var(--accent-ink)' : 'var(--ink-secondary)',
+                  }}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="max-h-[46dvh] space-y-2 overflow-y-auto pr-0.5">
+            {filteredAddExercises.length === 0 ? (
+              <p className="py-6 text-center text-xs font-medium" style={{ color: 'var(--muted)' }}>
+                Aucun exercice ne correspond à cette recherche.
+              </p>
+            ) : (
+              filteredAddExercises.map((ex) => {
+                const isCompatible = ex.requiredEquipment.every((item) =>
+                  availableEquipmentSet.has(item),
+                );
+                const unitLabel = ex.metricType === 'isometric_sec' ? ' s' : ' reps';
+                return (
+                  <button
+                    key={ex.id}
+                    id={`add-exercise-option-${ex.id}`}
+                    type="button"
+                    onClick={() => handleAddFreeExercise(ex)}
+                    className="flex min-h-[56px] w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-left"
+                    style={{
+                      backgroundColor: 'var(--surface-muted)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--ink)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold">{ex.name}</p>
+                      <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                        {ex.defaultSets}×{ex.repRangeMin}–{ex.repRangeMax}
+                        {unitLabel} •{' '}
+                        {ex.metricType === 'isometric_sec'
+                          ? 'Isométrie'
+                          : ex.metricType === 'weighted_reps'
+                            ? 'Lesté'
+                            : 'PDC'}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {!isCompatible ? <Badge tone="warn">Hors matos</Badge> : null}
+                      <Plus size={16} style={{ color: 'var(--accent)' }} />
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
       </Sheet>
     </div>
