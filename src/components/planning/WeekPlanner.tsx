@@ -1,0 +1,277 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  CalendarDays,
+  Lock,
+  Mountain,
+  RefreshCw,
+  Slash,
+} from 'lucide-react';
+import { validateWeeklySchedule } from '../../domain/index.js';
+import type { ClimbingLog, ScheduleDaySlot, WeeklySchedule } from '../../domain/schemas.js';
+import { Badge, Button, Card, SectionHeader } from '../ui/Primitives.tsx';
+import { SESSION_TYPE_LABELS } from '../ui/domain-labels.ts';
+
+interface WeekPlannerProps {
+  schedule: WeeklySchedule;
+  climbingLogs: ClimbingLog[];
+  onSwapDays: (dayIndexA: number, dayIndexB: number) => Promise<void> | void;
+  onRegenerate: (climbingDays: number[], unavailableDays: number[]) => Promise<void> | void;
+}
+
+export function WeekPlanner({
+  schedule,
+  climbingLogs,
+  onSwapDays,
+  onRegenerate,
+}: WeekPlannerProps) {
+  const [selectedSwapDay, setSelectedSwapDay] = useState<number | null>(null);
+  const [editingDay, setEditingDay] = useState<ScheduleDaySlot | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const climbingDays = useMemo(
+    () => schedule.days.filter((d) => d.sessionType === 'climbing').map((d) => d.dayIndex),
+    [schedule.days],
+  );
+  const unavailableDays = useMemo(
+    () => schedule.days.filter((d) => d.unavailable).map((d) => d.dayIndex),
+    [schedule.days],
+  );
+
+  const liveWarnings = useMemo(() => {
+    const computed = validateWeeklySchedule(schedule.days, climbingLogs);
+    return Array.from(new Set([...schedule.warnings, ...computed]));
+  }, [schedule.days, schedule.warnings, climbingLogs]);
+
+  async function handleTapDay(day: ScheduleDaySlot) {
+    if (selectedSwapDay !== null) {
+      if (selectedSwapDay === day.dayIndex) {
+        setSelectedSwapDay(null);
+        return;
+      }
+      setBusy(true);
+      try {
+        await onSwapDays(selectedSwapDay, day.dayIndex);
+        setSelectedSwapDay(null);
+        setEditingDay(null);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    setEditingDay((prev) => (prev?.dayIndex === day.dayIndex ? null : day));
+  }
+
+  async function handleToggleClimbing(dayIndex: number) {
+    const nextClimbing = climbingDays.includes(dayIndex)
+      ? climbingDays.filter((idx) => idx !== dayIndex)
+      : [...climbingDays, dayIndex].sort((a, b) => a - b);
+    const nextUnavailable = unavailableDays.filter((idx) => idx !== dayIndex);
+    setBusy(true);
+    try {
+      await onRegenerate(nextClimbing, nextUnavailable);
+      setEditingDay(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleUnavailable(dayIndex: number) {
+    const nextUnavailable = unavailableDays.includes(dayIndex)
+      ? unavailableDays.filter((idx) => idx !== dayIndex)
+      : [...unavailableDays, dayIndex].sort((a, b) => a - b);
+    const nextClimbing = climbingDays.filter((idx) => idx !== dayIndex);
+    setBusy(true);
+    try {
+      await onRegenerate(nextClimbing, nextUnavailable);
+      setEditingDay(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAutoOptimize() {
+    setBusy(true);
+    try {
+      await onRegenerate(climbingDays, unavailableDays);
+      setSelectedSwapDay(null);
+      setEditingDay(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card id="week-planner-card">
+      <SectionHeader
+        title="Semaine interactive"
+        subtitle={
+          selectedSwapDay !== null
+            ? `Choisis le jour à échanger avec ${schedule.days[selectedSwapDay]?.dayLabel ?? ''}`
+            : 'Touche un jour pour échanger, marquer Escalade ou Indispo.'
+        }
+        action={
+          <Button
+            id="week-planner-regenerate-btn"
+            variant="secondary"
+            disabled={busy}
+            onClick={() => void handleAutoOptimize()}
+          >
+            <RefreshCw size={15} />
+            Auto
+          </Button>
+        }
+      />
+
+      {liveWarnings.length > 0 ? (
+        <div
+          id="week-planner-warnings"
+          className="mb-3 space-y-1.5 rounded-2xl border p-3"
+          style={{
+            backgroundColor: 'var(--warn-soft)',
+            borderColor: 'var(--warn)',
+            color: 'var(--warn)',
+          }}
+        >
+          {liveWarnings.map((warning, idx) => (
+            <div key={idx} className="flex items-start gap-2 text-xs font-semibold leading-snug">
+              <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+              <span>{warning}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div
+          className="mb-3 flex items-center gap-2 rounded-2xl border px-3 py-2 text-xs font-semibold"
+          style={{
+            backgroundColor: 'var(--ok-soft)',
+            borderColor: 'transparent',
+            color: 'var(--ok)',
+          }}
+        >
+          <CalendarDays size={15} className="shrink-0" />
+          <span>Contraintes respectées (espacement Push 48–72 h &amp; protection post-bloc).</span>
+        </div>
+      )}
+
+      <div className="space-y-2">
+        {schedule.days.map((day) => {
+          const meta = SESSION_TYPE_LABELS[day.sessionType];
+          const isSwapSource = selectedSwapDay === day.dayIndex;
+          const isEditing = editingDay?.dayIndex === day.dayIndex;
+          const isSwapTarget = selectedSwapDay !== null && !isSwapSource;
+
+          return (
+            <div key={day.dayIndex}>
+              <button
+                id={`week-day-btn-${day.dayIndex}`}
+                type="button"
+                disabled={busy}
+                onClick={() => void handleTapDay(day)}
+                className="flex min-h-[60px] w-full items-center gap-3 rounded-2xl border px-3 py-2.5 text-left transition-colors"
+                style={{
+                  backgroundColor: isSwapSource
+                    ? 'var(--accent-soft)'
+                    : isEditing
+                      ? 'var(--surface-elevated)'
+                      : 'var(--surface-muted)',
+                  borderColor: isSwapSource
+                    ? 'var(--accent)'
+                    : isSwapTarget
+                      ? 'var(--skill)'
+                      : isEditing
+                        ? 'var(--border-strong)'
+                        : 'var(--border)',
+                }}
+              >
+                <div
+                  className="font-mono-num flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xs font-extrabold"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    color: day.unavailable ? 'var(--muted)' : meta.colorVar,
+                  }}
+                >
+                  {day.dayLabel}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className="text-sm font-extrabold"
+                      style={{
+                        color: day.unavailable ? 'var(--muted)' : 'var(--ink)',
+                      }}
+                    >
+                      {day.unavailable ? 'Indisponible' : meta.label}
+                    </span>
+                    {day.lockedByUser ? (
+                      <Lock size={12} style={{ color: 'var(--muted)' }} aria-label="Verrouillé" />
+                    ) : null}
+                    {day.sessionType === 'bonus_6' && day.bonusModule ? (
+                      <Badge tone="ok">Mod. {day.bonusModule.charAt(0)}</Badge>
+                    ) : null}
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+                    {isSwapTarget ? 'Touche ici pour échanger les deux jours' : day.rationale}
+                  </p>
+                </div>
+
+                {isSwapTarget ? (
+                  <ArrowLeftRight size={17} style={{ color: 'var(--skill)' }} className="shrink-0" />
+                ) : null}
+              </button>
+
+              {isEditing && selectedSwapDay === null ? (
+                <div className="mt-2 grid grid-cols-3 gap-2 pb-1">
+                  <Button
+                    id={`week-day-swap-${day.dayIndex}`}
+                    variant="skill"
+                    disabled={busy}
+                    onClick={() => setSelectedSwapDay(day.dayIndex)}
+                    className="px-2 text-xs"
+                  >
+                    <ArrowLeftRight size={14} />
+                    Échanger
+                  </Button>
+                  <Button
+                    id={`week-day-climb-${day.dayIndex}`}
+                    variant={day.sessionType === 'climbing' ? 'primary' : 'secondary'}
+                    disabled={busy}
+                    onClick={() => void handleToggleClimbing(day.dayIndex)}
+                    className="px-2 text-xs"
+                  >
+                    <Mountain size={14} />
+                    Escalade
+                  </Button>
+                  <Button
+                    id={`week-day-unavail-${day.dayIndex}`}
+                    variant={day.unavailable ? 'danger' : 'secondary'}
+                    disabled={busy}
+                    onClick={() => void handleToggleUnavailable(day.dayIndex)}
+                    className="px-2 text-xs"
+                  >
+                    <Slash size={14} />
+                    Indispo
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      {selectedSwapDay !== null ? (
+        <Button
+          id="week-swap-cancel-btn"
+          variant="ghost"
+          fullWidth
+          className="mt-3"
+          onClick={() => setSelectedSwapDay(null)}
+        >
+          Annuler l’échange
+        </Button>
+      ) : null}
+    </Card>
+  );
+}

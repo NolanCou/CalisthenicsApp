@@ -1,0 +1,205 @@
+{
+  "entities": {
+    "AthleteProfile": {
+      "title": "Athlete Profile",
+      "description": "Personal athlete baseline metrics, active block, equipment preset, and deload configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "sex": { "type": "string", "maxLength": 16 },
+        "age": { "type": "number" },
+        "heightCm": { "type": "number" },
+        "currentWeightKg": { "type": "number" },
+        "activeBlock": { "type": "string", "maxLength": 40 },
+        "activeEquipmentProfileId": { "type": "string", "maxLength": 120 },
+        "goalMode": { "type": "string", "maxLength": 20 },
+        "bonusSessionEnabled": { "type": "boolean" },
+        "bonusModule": { "type": "string", "maxLength": 60 },
+        "weeksSinceDeload": { "type": "number" },
+        "deloadIntervalWeeks": { "type": "number" },
+        "deloadActive": { "type": "boolean" },
+        "deloadSnoozedWeeks": { "type": "number" },
+        "climbingFingerSensitivityNote": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "displayName", "currentWeightKg", "activeBlock", "activeEquipmentProfileId", "updatedAt"]
+    },
+    "BodyweightLog": {
+      "title": "Bodyweight Log",
+      "description": "Optional weekly bodyweight measurements for total load and relative strength calculation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "loggedAt": { "type": "string", "maxLength": 40 },
+        "weightKg": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["id", "ownerId", "loggedAt", "weightKg"]
+    },
+    "Goal": {
+      "title": "Training Goal",
+      "description": "Six-month and one-year realistic and stretch targets across the 5 core objectives",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 100 },
+        "currentValue": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "category", "title", "currentValue", "updatedAt"]
+    },
+    "EquipmentProfile": {
+      "title": "Equipment Profile",
+      "description": "Available gear presets including Street Gym, Park, Home, and Vacation modes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "presetType": { "type": "string", "maxLength": 40 },
+        "minPlateIncrementKg": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "name", "presetType", "availableEquipment", "updatedAt"]
+    },
+    "ExerciseCatalogEntry": {
+      "title": "Exercise Catalog Entry",
+      "description": "Exercise metadata persisted per user for substitutions, clean-rep checklists, and tendon load",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "name", "category"]
+    },
+    "ExercisePreference": {
+      "title": "Exercise Preference",
+      "description": "Pinned, neutral, excluded status and permanent swap overrides per exercise",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "exerciseId": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "maxLength": 20 },
+        "permanentSwapExerciseId": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "exerciseId", "status", "updatedAt"]
+    },
+    "WeeklySchedule": {
+      "title": "Weekly Schedule",
+      "description": "Constraint-solved 7-day plan combining climbing, 3 main street sessions, rest, and optional Bonus #6",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "weekStartDate": { "type": "string", "maxLength": 20 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "weekStartDate", "days", "updatedAt"]
+    },
+    "ClimbingLog": {
+      "title": "Climbing Log",
+      "description": "15-second bouldering log affecting subsequent Pull load and finger/elbow vigilance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "loggedAt": { "type": "string", "maxLength": 40 },
+        "durationMin": { "type": "number" },
+        "intensityRpe": { "type": "number" },
+        "dominantStyle": { "type": "string", "maxLength": 40 },
+        "fingersState": { "type": "string", "maxLength": 12 },
+        "elbowsState": { "type": "string", "maxLength": 12 }
+      },
+      "required": ["id", "ownerId", "loggedAt", "durationMin", "intensityRpe", "dominantStyle", "fingersState", "elbowsState"]
+    },
+    "TendonCheckin": {
+      "title": "Tendon Checkin",
+      "description": "10-second pre-session readiness and joint traffic light log",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "loggedAt": { "type": "string", "maxLength": 40 },
+        "energyScore": { "type": "number" },
+        "computedMode": { "type": "string", "maxLength": 20 }
+      },
+      "required": ["id", "ownerId", "loggedAt", "energyScore", "anteriorShoulders", "elbowsBiceps", "wrists", "fingersForearms", "computedMode"]
+    },
+    "WorkoutSession": {
+      "title": "Workout Session",
+      "description": "Completed or active workout session including embedded sets, clean toggles, RPE, and feedback",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "scheduledDate": { "type": "string", "maxLength": 20 },
+        "sessionType": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "scheduledDate", "sessionType", "title", "exercises", "updatedAt"]
+    },
+    "PersonalRecord": {
+      "title": "Personal Record",
+      "description": "Strict PR wall records with optional AI video verification badge",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "exerciseId": { "type": "string", "maxLength": 120 },
+        "value": { "type": "number" },
+        "achievedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "exerciseId", "exerciseName", "metricType", "value", "unit", "achievedAt"]
+    },
+    "AiHistoryEntry": {
+      "title": "AI History Entry",
+      "description": "Structured video analyses, coach chat diffs with undo snapshots, and cycle reviews",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "maxLength": 24 },
+        "title": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "kind", "title", "structuredResultJson", "createdAt"]
+    },
+    "UserAiConfig": {
+      "title": "User AI Config Vault",
+      "description": "Private owner-only API key record read server-side for Gemini / Vertex Express calls",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "geminiApiKey": { "type": "string", "maxLength": 256 },
+        "keyMode": { "type": "string", "maxLength": 24 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "geminiApiKey", "keyMode", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/athlete_profiles/{userId}": { "schema": "AthleteProfile", "description": "Owner athlete profile" },
+    "/bodyweight_logs/{docId}": { "schema": "BodyweightLog", "description": "Owner bodyweight history" },
+    "/goals/{docId}": { "schema": "Goal", "description": "Owner training goals" },
+    "/equipment_profiles/{docId}": { "schema": "EquipmentProfile", "description": "Owner equipment presets" },
+    "/exercise_catalog/{docId}": { "schema": "ExerciseCatalogEntry", "description": "Owner persisted exercise catalog" },
+    "/exercise_preferences/{docId}": { "schema": "ExercisePreference", "description": "Owner pin/exclude/swap preferences" },
+    "/weekly_schedules/{docId}": { "schema": "WeeklySchedule", "description": "Owner weekly schedule" },
+    "/climbing_logs/{docId}": { "schema": "ClimbingLog", "description": "Owner bouldering logs" },
+    "/tendon_checkins/{docId}": { "schema": "TendonCheckin", "description": "Owner pre-session tendon check-ins" },
+    "/workout_sessions/{docId}": { "schema": "WorkoutSession", "description": "Owner workout sessions and embedded sets" },
+    "/personal_records/{docId}": { "schema": "PersonalRecord", "description": "Owner strict PR wall" },
+    "/ai_history/{docId}": { "schema": "AiHistoryEntry", "description": "Owner AI coach history and undo snapshots" },
+    "/user_ai_configs/{userId}": { "schema": "UserAiConfig", "description": "Server-only private AI key vault (accessed exclusively via firebase-admin)" }
+  }
+}

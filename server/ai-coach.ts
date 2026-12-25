@@ -1,0 +1,583 @@
+import { GoogleGenAI, type Part } from '@google/genai';
+import { z } from 'zod';
+import {
+  AiCoachResponseSchema,
+  AiCycleReviewSchema,
+  AiVideoAnalysisResultSchema,
+  AthleteProfileSchema,
+  ClimbingLogSchema,
+  EquipmentProfileSchema,
+  GoalSchema,
+  PersonalRecordSchema,
+  TendonCheckinSchema,
+  WeeklyScheduleSchema,
+  WorkoutSessionSchema,
+  type AiCoachResponse,
+  type AiCycleReview,
+  type AiVideoAnalysisResult,
+} from '../src/domain/schemas.js';
+
+export type KeyMode = 'ai_studio' | 'vertex_express';
+
+export const GEMINI_MODEL_CANDIDATES = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-flash-latest',
+] as const;
+
+const VALID_EXERCISE_IDS = [
+  'warmup-wrist-prep',
+  'warmup-scap-cars-band',
+  'warmup-scap-cars-floor',
+  'warmup-thoracic-shoulder-opener',
+  'warmup-elbow-bicep-glide',
+  'warmup-straddle-pancake',
+  'hs-floor-elevated-line',
+  'hs-chest-to-wall-line',
+  'hs-heel-toe-pulls',
+  'hs-wall-shoulder-taps',
+  'freestanding-handstand',
+  'floor-frog-tuck-lean',
+  'wall-toe-planche-lean',
+  'tuck-planche-hold',
+  'adv-tuck-planche',
+  'band-super-adv-tuck-planche',
+  'pike-lean-pushup',
+  'pseudo-planche-pushup',
+  'tuck-planche-pushup',
+  'tuck-planche-press-negative',
+  'band-planche-pushup',
+  'floor-pike-pushup',
+  'elevated-pike-pushup',
+  'partial-rom-floor-hspu',
+  'wall-hspu-eccentric',
+  'chest-to-wall-hspu',
+  'freestanding-hspu-negative',
+  'mu-explosive-high-pull',
+  'mu-straight-bar-transition-dip',
+  'mu-band-strict',
+  'mu-slow-negative',
+  'strict-muscle-up',
+  'weighted-muscle-up',
+  'towel-door-iso-row',
+  'scapular-pullup-arch-hang',
+  'explosive-pullup-bw',
+  'pause-top-pullup',
+  'weighted-chinup',
+  'weighted-pullup',
+  'diamond-planche-lean-pushup',
+  'archer-deficit-pushup',
+  'straight-bar-dip',
+  'ring-dip-strict',
+  'pause-bottom-dip',
+  'weighted-dip',
+  'fl-tuck-hold-bonus',
+  'fl-scapular-ice-cream-maker',
+  'fl-adv-tuck-raises-bonus',
+  'hollow-body-hold',
+  'seated-straddle-leg-lifts',
+  'hanging-toes-to-bar-lsit',
+  'prehab-finger-glide-extensors',
+  'prehab-elbow-bicep-wall-iso',
+  'prehab-wrist-eccentric-curl',
+  'prehab-banded-facepull-er',
+] as const;
+
+const VALID_ACTION_TYPES_SPEC = `Types d'actions autorisés dans proposedActions (utiliser UNIQUEMENT ceux-ci) :
+- set_block -> payload: { block: "planche_hspu" | "streetlifting" | "balanced" | "peak_test" }
+- set_equipment_profile -> payload: { equipmentProfileId: string }
+- set_bonus_enabled -> payload: { bonusEnabled: boolean }
+- set_bonus_module -> payload: { bonusModule: "A_hs_mobility_compression" | "B_dips_volume_clean" | "C_mu_explosive_prehab" }
+- trigger_deload -> payload: {}
+- exclude_exercise -> payload: { exerciseId: string }
+- pin_exercise -> payload: { exerciseId: string }
+- swap_exercise_permanent -> payload: { exerciseId: string, replacementExerciseId: string }
+- update_goal_current -> payload: { goalCategory: "hspu" | "planche" | "muscle_up" | "weighted_pullup" | "weighted_dip", value: number, valueLabel?: string }
+- update_goal_targets -> payload: { goalCategory: ..., target6mRealistic?: number, target1yRealistic?: number }
+- add_strict_pr -> payload: { exerciseId: string, value: number, prMetricType: "1rm_kg" | "hold_sec" | "reps", valueLabel?: string }
+- reschedule_mode_protection -> payload: {}
+
+IDs d'exercices valides (ne jamais en inventer) :
+${VALID_EXERCISE_IDS.join(', ')}
+
+Chaque élément de proposedActions doit avoir la structure exacte :
+{ "id": "act-1", "type": "...", "label": "libellé court <=140 car.", "diffSummary": "explication claire du changement <=300 car.", "payload": { ... } }`;
+
+const BASE_COACH_SYSTEM_PROMPT = `Tu es un coach expert en Streetlifting, Calisthenics (Planche, Handstand/HSPU, Muscle-Up) et récupération tendineuse pour un grimpeur de bloc (Nolan, 23 ans, 176 cm, ~67,5 kg, 2 séances de bloc de 2 h par semaine, sensibilité historique aux poulies de doigts).
+
+Principes invariables :
+1. Réponds TOUJOURS en français clair, direct, sportif et concret.
+2. Zéro mention technique informatique (base de données, cloud, serveur, modèle, API, etc.).
+3. Respecte strictement les règles d'entraînement : pas de jambes ni de Front Lever dans les séances principales (le FL reste exclusivement en Bonus #6), priorité à la rep CLEAN bras tendus/full ROM, RPE ≤ 8,5, vigilance tendineuse (épaules antérieures, coudes/biceps distaux, poignets, poulies de doigts).
+4. Ne propose des actions structurées que lorsqu'elles sont réellement pertinentes et sûres ; sinon renvoie proposedActions: [].
+5. Renvoie EXCLUSIVEMENT du JSON valide correspondant exactement au schéma demandé, sans texte ni balise markdown autour.`;
+
+export const SaveAiKeyRequestSchema = z.object({
+  geminiApiKey: z.string().trim().min(10).max(256),
+});
+
+export const VideoKeyframeInputSchema = z.object({
+  timestampSec: z.number().min(0).max(600),
+  mimeType: z.literal('image/jpeg'),
+  base64Data: z.string().min(10).max(2_000_000),
+});
+
+export const AnalyzeVideoRequestSchema = z.object({
+  exerciseId: z.string().min(1).max(120),
+  exerciseName: z.string().min(1).max(120),
+  cleanRepChecklist: z.array(z.string().max(260)).min(1).max(8),
+  athleteNotes: z.string().max(600).optional(),
+  bodyweightKg: z.number().min(35).max(180).optional(),
+  loadKg: z.number().min(0).max(200).optional(),
+  frames: z.array(VideoKeyframeInputSchema).min(1).max(16),
+});
+export type AnalyzeVideoRequest = z.infer<typeof AnalyzeVideoRequestSchema>;
+
+export const CoachChatRequestSchema = z.object({
+  message: z.string().min(1).max(2000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().max(2000),
+      }),
+    )
+    .max(12)
+    .optional(),
+  context: z.object({
+    profile: AthleteProfileSchema,
+    goals: z.array(GoalSchema).max(10),
+    equipmentProfiles: z.array(EquipmentProfileSchema).max(15),
+    weeklySchedule: WeeklyScheduleSchema.optional(),
+    recentClimbingLogs: z.array(ClimbingLogSchema).max(10).optional(),
+    recentCheckins: z.array(TendonCheckinSchema).max(10).optional(),
+    recentSessionsSummary: z.string().max(2500).optional(),
+    personalRecords: z.array(PersonalRecordSchema).max(20).optional(),
+    pinnedExerciseIds: z.array(z.string().max(120)).max(30).optional(),
+    excludedExerciseIds: z.array(z.string().max(120)).max(30).optional(),
+  }),
+});
+export type CoachChatRequest = z.infer<typeof CoachChatRequestSchema>;
+
+export const CycleReviewRequestSchema = z.object({
+  cycleLabel: z.string().min(1).max(80).optional(),
+  profile: AthleteProfileSchema,
+  goals: z.array(GoalSchema).max(10),
+  personalRecords: z.array(PersonalRecordSchema).max(30),
+  climbingLogs: z.array(ClimbingLogSchema).max(30),
+  tendonCheckins: z.array(TendonCheckinSchema).max(30),
+  workoutSessions: z.array(WorkoutSessionSchema).max(30),
+});
+export type CycleReviewRequest = z.infer<typeof CycleReviewRequestSchema>;
+
+export function detectKeyMode(apiKey: string): KeyMode {
+  return apiKey.trim().startsWith('AQ.') ? 'vertex_express' : 'ai_studio';
+}
+
+function getErrorDetails(error: unknown): { message: string; status?: number } {
+  if (typeof error === 'object' && error !== null) {
+    const maybeStatus =
+      'status' in error && typeof (error as { status: unknown }).status === 'number'
+        ? (error as { status: number }).status
+        : undefined;
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'message' in error
+          ? String((error as { message: unknown }).message)
+          : String(error);
+    return { message, status: maybeStatus };
+  }
+  return { message: String(error) };
+}
+
+function shouldFallbackToVertex(error: unknown): boolean {
+  const { message, status } = getErrorDetails(error);
+  const normalized = message.toLowerCase();
+  return (
+    status === 401 ||
+    normalized.includes('api keys are not supported') ||
+    normalized.includes('access_token_type_unsupported') ||
+    normalized.includes('401') ||
+    normalized.includes('unauthenticated')
+  );
+}
+
+function shouldTryNextModel(error: unknown): boolean {
+  const { message, status } = getErrorDetails(error);
+  const normalized = message.toLowerCase();
+  return (
+    status === 404 ||
+    status === 429 ||
+    status === 503 ||
+    normalized.includes('404') ||
+    normalized.includes('not found') ||
+    normalized.includes('not_found') ||
+    normalized.includes('deprecated') ||
+    normalized.includes('no longer available') ||
+    normalized.includes('resource_exhausted') ||
+    normalized.includes('unavailable') ||
+    normalized.includes('overloaded')
+  );
+}
+
+interface GeminiCallPayload {
+  systemInstruction: string;
+  parts: Part[];
+  temperature?: number;
+}
+
+export async function callGeminiWithFallback(
+  apiKey: string,
+  payload: GeminiCallPayload,
+): Promise<{ text: string; model: string; viaVertex: boolean }> {
+  const trimmedKey = apiKey.trim();
+  const attemptModes: Array<{ viaVertex: boolean; client: GoogleGenAI }> = [
+    { viaVertex: false, client: new GoogleGenAI({ apiKey: trimmedKey }) },
+  ];
+
+  let lastError: unknown;
+  let vertexQueued = false;
+
+  for (let modeIdx = 0; modeIdx < attemptModes.length; modeIdx += 1) {
+    const mode = attemptModes[modeIdx];
+    for (const model of GEMINI_MODEL_CANDIDATES) {
+      try {
+        const response = await mode.client.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts: payload.parts }],
+          config: {
+            systemInstruction: payload.systemInstruction,
+            responseMimeType: 'application/json',
+            temperature: payload.temperature ?? 0.2,
+          },
+        });
+        const text = response.text?.trim();
+        if (!text) {
+          throw new Error('Réponse IA vide.');
+        }
+        return { text, model, viaVertex: mode.viaVertex };
+      } catch (error: unknown) {
+        lastError = error;
+        if (!mode.viaVertex && !vertexQueued && shouldFallbackToVertex(error)) {
+          vertexQueued = true;
+          attemptModes.push({
+            viaVertex: true,
+            client: new GoogleGenAI({ vertexai: true, apiKey: trimmedKey }),
+          });
+          break;
+        }
+        if (shouldTryNextModel(error)) {
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Impossible de joindre le service d’analyse IA.');
+}
+
+function extractJsonValue(rawText: string): unknown {
+  const cleaned = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error('Réponse IA non conforme au format JSON attendu.');
+  }
+}
+
+async function callStructuredGemini<T>(
+  apiKey: string,
+  payload: GeminiCallPayload,
+  schema: z.ZodType<T>,
+): Promise<T> {
+  const firstCall = await callGeminiWithFallback(apiKey, payload);
+  let firstErrorMsg = '';
+  try {
+    const parsed = extractJsonValue(firstCall.text);
+    const validated = schema.safeParse(parsed);
+    if (validated.success) {
+      return validated.data;
+    }
+    firstErrorMsg = validated.error.issues
+      .slice(0, 4)
+      .map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)
+      .join('; ');
+  } catch (error: unknown) {
+    firstErrorMsg = error instanceof Error ? error.message : String(error);
+  }
+
+  const retryParts: Part[] = [
+    ...payload.parts,
+    {
+      text: `\n\nCORRECTION REQUISE : ta réponse précédente n'était pas valide (${firstErrorMsg}). Renvoie UNIQUEMENT un objet JSON strictement conforme au schéma demandé.`,
+    },
+  ];
+  const retryCall = await callGeminiWithFallback(apiKey, {
+    ...payload,
+    parts: retryParts,
+    temperature: 0.1,
+  });
+  const retryParsed = extractJsonValue(retryCall.text);
+  return schema.parse(retryParsed);
+}
+
+export async function analyzeExerciseVideo(
+  apiKey: string,
+  input: AnalyzeVideoRequest,
+): Promise<AiVideoAnalysisResult> {
+  const checklistText = input.cleanRepChecklist
+    .map((item, idx) => `${idx + 1}. ${item}`)
+    .join('\n');
+
+  const promptText = `Analyse cette séquence d'images clés extraite d'une vidéo d'entraînement.
+
+Exercice sélectionné : ${input.exerciseName} (ID : ${input.exerciseId})
+Poids de corps : ${input.bodyweightKg ?? 67.5} kg | Charge additionnelle : ${input.loadKg ?? 0} kg
+Notes athlète : ${input.athleteNotes?.trim() || 'Aucune'}
+
+Critères Rep CLEAN à vérifier un par un :
+${checklistText}
+
+Concentre-toi sur : verrouillage des coudes, protraction/ouverture des épaules, ligne du bassin, amplitude complète, absence de kipping/élan et signaux d'alerte tendineux. Si la rep est clairement propre et constitue une perf notable, tu peux proposer une action add_strict_pr (sinon proposedActions: []).
+
+${VALID_ACTION_TYPES_SPEC}
+
+Format JSON EXACT attendu :
+{
+  "exerciseId": "${input.exerciseId}",
+  "verdict": "clean" | "no_rep" | "borderline",
+  "confidence": 0.0 à 1.0,
+  "checklistFindings": [
+    { "criterion": "string <=180", "passed": true/false, "observation": "string <=260" }
+  ],
+  "technicalPoints": ["2 à 4 points concrets <=260 car. chacun"],
+  "correctiveDrills": ["1 à 4 exercices correctifs courts <=220 car. chacun"],
+  "summary": "synthèse claire <=500 car.",
+  "proposedActions": []
+}`;
+
+  const parts: Part[] = [
+    { text: promptText },
+    ...input.frames.flatMap((frame, idx) => [
+      { text: `Frame ${idx + 1} à ${frame.timestampSec.toFixed(1)} s` },
+      {
+        inlineData: {
+          mimeType: frame.mimeType,
+          data: frame.base64Data,
+        },
+      },
+    ]),
+  ];
+
+  return callStructuredGemini(
+    apiKey,
+    {
+      systemInstruction: BASE_COACH_SYSTEM_PROMPT,
+      parts,
+      temperature: 0.15,
+    },
+    AiVideoAnalysisResultSchema,
+  );
+}
+
+export async function runCoachChat(
+  apiKey: string,
+  input: CoachChatRequest,
+): Promise<AiCoachResponse> {
+  const { context } = input;
+  const equipmentList = context.equipmentProfiles
+    .map((p) => `- ${p.id} : ${p.name} (${p.presetType})`)
+    .join('\n');
+  const goalsList = context.goals
+    .map(
+      (g) =>
+        `- ${g.category} (${g.title}) : actuel ${g.currentValue} ${g.unit} (${g.currentLabel}) | 6m ${g.target6mRealistic} | 1an ${g.target1yRealistic}`,
+    )
+    .join('\n');
+  const prList = (context.personalRecords ?? [])
+    .slice(0, 12)
+    .map(
+      (pr) =>
+        `- ${pr.exerciseName} (${pr.exerciseId}): ${pr.value} ${pr.unit} ${pr.isStrict ? 'STRICT' : 'non strict'}`,
+    )
+    .join('\n');
+  const scheduleSummary = context.weeklySchedule
+    ? context.weeklySchedule.days
+        .map((d) => `${d.dayLabel}: ${d.sessionType}${d.unavailable ? ' (indispo)' : ''}`)
+        .join(' | ')
+    : 'Non renseigné';
+  const climbingSummary = (context.recentClimbingLogs ?? [])
+    .slice(0, 5)
+    .map(
+      (c) =>
+        `${c.loggedAt.slice(0, 10)}: ${c.dominantStyle}, RPE ${c.intensityRpe}, doigts=${c.fingersState}, coudes=${c.elbowsState}`,
+    )
+    .join('\n');
+  const checkinSummary = (context.recentCheckins ?? [])
+    .slice(0, 5)
+    .map(
+      (c) =>
+        `${c.loggedAt.slice(0, 10)}: énergie ${c.energyScore}/5, mode=${c.computedMode}, ép=${c.anteriorShoulders}, cou=${c.elbowsBiceps}, poi=${c.wrists}, doi=${c.fingersForearms}`,
+    )
+    .join('\n');
+  const historyText = (input.history ?? [])
+    .slice(-8)
+    .map((h) => `${h.role === 'user' ? 'Athlète' : 'Coach'}: ${h.content}`)
+    .join('\n');
+
+  const promptText = `Contexte actuel de l'athlète :
+- Profil : ${context.profile.displayName}, ${context.profile.currentWeightKg} kg, bloc actif=${context.profile.activeBlock}, matériel actif=${context.profile.activeEquipmentProfileId}, Bonus #6=${context.profile.bonusSessionEnabled ? `ON (${context.profile.bonusModule})` : 'OFF'}, semaines depuis deload=${context.profile.weeksSinceDeload}/${context.profile.deloadIntervalWeeks}, deload actif=${context.profile.deloadActive}
+- Note sensibilité doigts : ${context.profile.climbingFingerSensitivityNote}
+- Planning semaine : ${scheduleSummary}
+- Profils matériel disponibles :
+${equipmentList}
+- Objectifs :
+${goalsList}
+- Records récents :
+${prList || 'Aucun'}
+- Bloc escalade récent :
+${climbingSummary || 'Aucun'}
+- Check-ins tendineux récents :
+${checkinSummary || 'Aucun'}
+- Résumé séances récentes : ${context.recentSessionsSummary || 'Aucun'}
+- Exercices épinglés : ${(context.pinnedExerciseIds ?? []).join(', ') || 'Aucun'}
+- Exercices exclus : ${(context.excludedExerciseIds ?? []).join(', ') || 'Aucun'}
+
+Historique récent de la conversation :
+${historyText || 'Premier message'}
+
+Message de l'athlète :
+"${input.message}"
+
+${VALID_ACTION_TYPES_SPEC}
+
+Format JSON EXACT attendu :
+{
+  "reply": "réponse coach claire, précise et actionnable (max 2000 car.)",
+  "reasoningTag": "recovery" | "progression" | "equipment" | "skill_technique" | "general",
+  "proposedActions": []
+}`;
+
+  return callStructuredGemini(
+    apiKey,
+    {
+      systemInstruction: BASE_COACH_SYSTEM_PROMPT,
+      parts: [{ text: promptText }],
+      temperature: 0.25,
+    },
+    AiCoachResponseSchema,
+  );
+}
+
+export async function generateCycleReview(
+  apiKey: string,
+  input: CycleReviewRequest,
+): Promise<AiCycleReview> {
+  const label =
+    input.cycleLabel ??
+    `Cycle (sem. ${input.profile.weeksSinceDeload}/${input.profile.deloadIntervalWeeks})`;
+
+  const sessionsDigest = input.workoutSessions
+    .slice(0, 20)
+    .map((s) => {
+      const cleanSets = s.exercises.reduce(
+        (acc, block) => acc + block.sets.filter((st) => !st.isWarmup && st.isClean).length,
+        0,
+      );
+      const totalWorkSets = s.exercises.reduce(
+        (acc, block) => acc + block.sets.filter((st) => !st.isWarmup).length,
+        0,
+      );
+      return `- ${s.scheduledDate} ${s.sessionType} (mode=${s.mode}, deload=${s.isDeload}, feedback=${s.postFeedback ?? 'n/a'}, clean=${cleanSets}/${totalWorkSets})`;
+    })
+    .join('\n');
+
+  const climbingDigest = input.climbingLogs
+    .slice(0, 16)
+    .map(
+      (c) =>
+        `- ${c.loggedAt.slice(0, 10)}: ${c.dominantStyle}, ${c.durationMin}min, RPE ${c.intensityRpe}, doigts=${c.fingersState}, coudes=${c.elbowsState}`,
+    )
+    .join('\n');
+
+  const checkinsDigest = input.tendonCheckins
+    .slice(0, 16)
+    .map(
+      (c) =>
+        `- ${c.loggedAt.slice(0, 10)}: énergie ${c.energyScore}/5, mode=${c.computedMode}, ép=${c.anteriorShoulders}, cou=${c.elbowsBiceps}, poi=${c.wrists}, doi=${c.fingersForearms}`,
+    )
+    .join('\n');
+
+  const goalsDigest = input.goals
+    .map(
+      (g) =>
+        `- ${g.category}: actuel ${g.currentValue} ${g.unit} vs 6m ${g.target6mRealistic} / 1an ${g.target1yRealistic}`,
+    )
+    .join('\n');
+
+  const prsDigest = input.personalRecords
+    .slice(0, 20)
+    .map(
+      (pr) =>
+        `- ${pr.exerciseName}: ${pr.value} ${pr.unit} (${pr.isStrict ? 'strict' : 'non strict'}${pr.aiVideoVerified ? ', vérifié vidéo' : ''})`,
+    )
+    .join('\n');
+
+  const promptText = `Réalise un bilan complet et actionnable de ce cycle d'entraînement (${label}).
+
+Profil : ${input.profile.displayName}, ${input.profile.currentWeightKg} kg, bloc actif=${input.profile.activeBlock}, semaines depuis deload=${input.profile.weeksSinceDeload}/${input.profile.deloadIntervalWeeks}.
+
+Objectifs :
+${goalsDigest}
+
+Séances réalisées :
+${sessionsDigest || 'Peu de séances enregistrées pour ce cycle.'}
+
+Séances d'escalade (bloc) :
+${climbingDigest || 'Aucune'}
+
+Check-ins tendineux :
+${checkinsDigest || 'Aucun'}
+
+Records enregistrés :
+${prsDigest || 'Aucun'}
+
+Analyse l'équilibre Push/Pull, les signaux tendineux (épaules, coudes, poignets, doigts/bloc), les points forts, les plateaux ou risques de surcharge, puis recommande le prochain bloc optimal. Propose 0 à 4 actions concrètes (ex: set_block, trigger_deload, update_goal_current, set_bonus_module).
+
+${VALID_ACTION_TYPES_SPEC}
+
+Format JSON EXACT attendu :
+{
+  "cycleLabel": "${label.slice(0, 80)}",
+  "highlights": ["1 à 6 points positifs <=240 car."],
+  "plateausOrRisks": ["0 à 6 plateaux ou risques <=240 car."],
+  "pushPullBalance": "bilan équilibre push/pull <=360 car.",
+  "tendonSummary": "bilan tendineux + escalade <=360 car.",
+  "recommendedBlock": "planche_hspu" | "streetlifting" | "balanced" | "peak_test",
+  "summary": "résumé exécutif <=1200 car.",
+  "proposedActions": []
+}`;
+
+  return callStructuredGemini(
+    apiKey,
+    {
+      systemInstruction: BASE_COACH_SYSTEM_PROMPT,
+      parts: [{ text: promptText }],
+      temperature: 0.2,
+    },
+    AiCycleReviewSchema,
+  );
+}

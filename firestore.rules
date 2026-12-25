@@ -1,0 +1,383 @@
+rules_version = '2';
+
+// Assumed Data Model (flat top-level owner-scoped collections):
+// - athlete_profiles/{userId}: id, ownerId (== userId), displayName, sex, age, heightCm, currentWeightKg, activeBlock, activeEquipmentProfileId, goalMode, bonusSessionEnabled, bonusModule, weeksSinceDeload, deloadIntervalWeeks, deloadActive, deloadSnoozedWeeks, climbingFingerSensitivityNote, updatedAt
+// - bodyweight_logs/{docId}: id, ownerId, loggedAt, weightKg, notes?
+// - goals/{docId}: id, ownerId, category, title, priority, unit, baselineValue, baselineLabel, currentValue, currentLabel, target6mRealistic, target6mRealisticLabel, target1yRealistic, target1yRealisticLabel, target6mStretch, target6mStretchLabel, target1yStretch, target1yStretchLabel, updatedAt
+// - equipment_profiles/{docId}: id, ownerId, name, presetType, availableEquipment (list<=20), minPlateIncrementKg, updatedAt
+// - exercise_catalog/{docId}: id, ownerId, name, category
+// - exercise_preferences/{docId}: id, ownerId, exerciseId, status, permanentSwapExerciseId?, updatedAt
+// - weekly_schedules/{docId}: id, ownerId, weekStartDate, days (list==7), warnings (list<=10), updatedAt
+// - climbing_logs/{docId}: id, ownerId, loggedAt, durationMin, intensityRpe, dominantStyle, fingersState, elbowsState, notes?
+// - tendon_checkins/{docId}: id, ownerId, sessionId?, loggedAt, energyScore, anteriorShoulders, elbowsBiceps, wrists, fingersForearms, computedMode, adjustmentSummary
+// - workout_sessions/{docId}: id, ownerId, scheduledDate, sessionType, title, blockSnapshot, equipmentProfileIdSnapshot, mode, bonusModule?, isDeload, exercises (list<=16), postFeedback?, notes?, startedAt?, completedAt?, updatedAt
+// - personal_records/{docId}: id, ownerId, exerciseId, exerciseName, metricType, value, unit, bodyweightAtPr, isStrict, aiVideoVerified, aiAnalysisId?, achievedAt, notes?
+// - ai_history/{docId}: id, ownerId, kind, title, promptOrMeta, structuredResultJson, proposedActions (list<=6), appliedAt?, undoneAt?, previousStateSnapshotJson?, createdAt
+// - user_ai_configs/{userId}: server-only private API key vault (accessed exclusively via firebase-admin)
+//
+// Access Matrix:
+// - athlete_profiles/{userId}: get/create/update/delete -> owner (userId == auth.uid); list -> denied
+// - user_ai_configs/{userId}: all client ops -> denied (server-only via verified Admin SDK)
+// - All other collections: get/list/delete -> owner (resource.data.ownerId == auth.uid); create -> owner (request.resource.data.ownerId == auth.uid); update -> owner + immutable ownerId + schema validator
+// - Default fallback: deny all
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function isCreatingAsOwner() {
+      return isAuthenticated() && request.resource.data.ownerId == request.auth.uid;
+    }
+
+    function ownerIdUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerId']);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isTrafficLight(val) {
+      return val in ['green', 'yellow', 'red'];
+    }
+
+    function isTrainingBlock(val) {
+      return val in ['planche_hspu', 'streetlifting', 'balanced', 'peak_test'];
+    }
+
+    function isBonusModule(val) {
+      return val in ['A_hs_mobility_compression', 'B_dips_volume_clean', 'C_mu_explosive_prehab'];
+    }
+
+    function isReadinessMode(val) {
+      return val in ['full_send', 'standard', 'protection'];
+    }
+
+    function isValidAthleteProfile(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'displayName', 'sex', 'age', 'heightCm', 'currentWeightKg',
+          'activeBlock', 'activeEquipmentProfileId', 'goalMode', 'bonusSessionEnabled',
+          'bonusModule', 'weeksSinceDeload', 'deloadIntervalWeeks', 'deloadActive',
+          'deloadSnoozedWeeks', 'climbingFingerSensitivityNote', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'displayName', 'sex', 'age', 'heightCm', 'currentWeightKg',
+          'activeBlock', 'activeEquipmentProfileId', 'goalMode', 'bonusSessionEnabled',
+          'bonusModule', 'weeksSinceDeload', 'deloadIntervalWeeks', 'deloadActive',
+          'deloadSnoozedWeeks', 'climbingFingerSensitivityNote', 'updatedAt'
+        ])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.displayName, 80)
+        && data.sex in ['male', 'female', 'other']
+        && data.age is number && data.age >= 14 && data.age <= 99
+        && data.heightCm is number && data.heightCm >= 120 && data.heightCm <= 230
+        && data.currentWeightKg is number && data.currentWeightKg >= 35 && data.currentWeightKg <= 180
+        && isTrainingBlock(data.activeBlock)
+        && isNonEmptyString(data.activeEquipmentProfileId, 120)
+        && data.goalMode in ['realistic', 'stretch']
+        && data.bonusSessionEnabled is bool
+        && isBonusModule(data.bonusModule)
+        && data.weeksSinceDeload is number && data.weeksSinceDeload >= 0 && data.weeksSinceDeload <= 20
+        && data.deloadIntervalWeeks is number && data.deloadIntervalWeeks >= 4 && data.deloadIntervalWeeks <= 8
+        && data.deloadActive is bool
+        && data.deloadSnoozedWeeks is number && data.deloadSnoozedWeeks >= 0 && data.deloadSnoozedWeeks <= 4
+        && data.climbingFingerSensitivityNote is string && data.climbingFingerSensitivityNote.size() <= 400
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidBodyweightLog(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'loggedAt', 'weightKg'])
+        && data.keys().hasOnly(['id', 'ownerId', 'loggedAt', 'weightKg', 'notes'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.loggedAt, 40)
+        && data.weightKg is number && data.weightKg >= 35 && data.weightKg <= 180
+        && isOptionalString(data, 'notes', 300);
+    }
+
+    function isValidGoal(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'category', 'title', 'priority', 'unit',
+          'baselineValue', 'baselineLabel', 'currentValue', 'currentLabel',
+          'target6mRealistic', 'target6mRealisticLabel', 'target1yRealistic', 'target1yRealisticLabel',
+          'target6mStretch', 'target6mStretchLabel', 'target1yStretch', 'target1yStretchLabel',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'category', 'title', 'priority', 'unit',
+          'baselineValue', 'baselineLabel', 'currentValue', 'currentLabel',
+          'target6mRealistic', 'target6mRealisticLabel', 'target1yRealistic', 'target1yRealisticLabel',
+          'target6mStretch', 'target6mStretchLabel', 'target1yStretch', 'target1yStretchLabel',
+          'updatedAt'
+        ])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && data.category in ['hspu', 'planche', 'muscle_up', 'weighted_pullup', 'weighted_dip']
+        && isNonEmptyString(data.title, 100)
+        && data.priority in ['high', 'medium']
+        && data.unit in ['kg', 'sec', 'reps', 'level']
+        && data.baselineValue is number && data.baselineLabel is string && data.baselineLabel.size() <= 160
+        && data.currentValue is number && data.currentLabel is string && data.currentLabel.size() <= 160
+        && data.target6mRealistic is number && data.target6mRealisticLabel is string && data.target6mRealisticLabel.size() <= 160
+        && data.target1yRealistic is number && data.target1yRealisticLabel is string && data.target1yRealisticLabel.size() <= 160
+        && data.target6mStretch is number && data.target6mStretchLabel is string && data.target6mStretchLabel.size() <= 160
+        && data.target1yStretch is number && data.target1yStretchLabel is string && data.target1yStretchLabel.size() <= 160
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidEquipmentProfile(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'presetType', 'availableEquipment', 'minPlateIncrementKg', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'presetType', 'availableEquipment', 'minPlateIncrementKg', 'updatedAt'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.name, 80)
+        && data.presetType in ['street_gym', 'park', 'home', 'vacation_none', 'vacation_bar_only', 'custom']
+        && data.availableEquipment is list && data.availableEquipment.size() >= 1 && data.availableEquipment.size() <= 20
+        && data.minPlateIncrementKg is number && data.minPlateIncrementKg >= 0.5 && data.minPlateIncrementKg <= 5
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidExerciseCatalogEntry(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'category'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'category'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.name, 120)
+        && isNonEmptyString(data.category, 40);
+    }
+
+    function isValidExercisePreference(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'exerciseId', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'exerciseId', 'status', 'permanentSwapExerciseId', 'updatedAt'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.exerciseId, 120)
+        && data.status in ['pinned', 'neutral', 'excluded']
+        && isOptionalString(data, 'permanentSwapExerciseId', 120)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidWeeklySchedule(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'weekStartDate', 'days', 'warnings', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'weekStartDate', 'days', 'warnings', 'updatedAt'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && data.weekStartDate is string && data.weekStartDate.size() >= 10 && data.weekStartDate.size() <= 20
+        && data.days is list && data.days.size() == 7
+        && data.warnings is list && data.warnings.size() <= 10
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidClimbingLog(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'loggedAt', 'durationMin', 'intensityRpe', 'dominantStyle', 'fingersState', 'elbowsState'])
+        && data.keys().hasOnly(['id', 'ownerId', 'loggedAt', 'durationMin', 'intensityRpe', 'dominantStyle', 'fingersState', 'elbowsState', 'notes'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.loggedAt, 40)
+        && data.durationMin is number && data.durationMin >= 15 && data.durationMin <= 360
+        && data.intensityRpe is number && data.intensityRpe >= 1 && data.intensityRpe <= 10
+        && data.dominantStyle in ['overhang_physical', 'slab_technical', 'mixed']
+        && isTrafficLight(data.fingersState)
+        && isTrafficLight(data.elbowsState)
+        && isOptionalString(data, 'notes', 400);
+    }
+
+    function isValidTendonCheckin(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'loggedAt', 'energyScore', 'anteriorShoulders',
+          'elbowsBiceps', 'wrists', 'fingersForearms', 'computedMode', 'adjustmentSummary'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'sessionId', 'loggedAt', 'energyScore', 'anteriorShoulders',
+          'elbowsBiceps', 'wrists', 'fingersForearms', 'computedMode', 'adjustmentSummary'
+        ])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && isOptionalString(data, 'sessionId', 120)
+        && isNonEmptyString(data.loggedAt, 40)
+        && data.energyScore is number && data.energyScore >= 1 && data.energyScore <= 5
+        && isTrafficLight(data.anteriorShoulders)
+        && isTrafficLight(data.elbowsBiceps)
+        && isTrafficLight(data.wrists)
+        && isTrafficLight(data.fingersForearms)
+        && isReadinessMode(data.computedMode)
+        && data.adjustmentSummary is string && data.adjustmentSummary.size() <= 400;
+    }
+
+    function isValidWorkoutSession(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'scheduledDate', 'sessionType', 'title',
+          'blockSnapshot', 'equipmentProfileIdSnapshot', 'mode', 'isDeload',
+          'exercises', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'scheduledDate', 'sessionType', 'title',
+          'blockSnapshot', 'equipmentProfileIdSnapshot', 'mode', 'bonusModule',
+          'isDeload', 'exercises', 'postFeedback', 'notes', 'startedAt',
+          'completedAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && data.scheduledDate is string && data.scheduledDate.size() >= 10 && data.scheduledDate.size() <= 20
+        && data.sessionType in ['pull_force_mu', 'push_1_planche_hspu', 'push_2_planche_dips', 'bonus_6']
+        && isNonEmptyString(data.title, 120)
+        && isTrainingBlock(data.blockSnapshot)
+        && isNonEmptyString(data.equipmentProfileIdSnapshot, 120)
+        && isReadinessMode(data.mode)
+        && (!('bonusModule' in data) || isBonusModule(data.bonusModule))
+        && data.isDeload is bool
+        && data.exercises is list && data.exercises.size() >= 1 && data.exercises.size() <= 16
+        && (!('postFeedback' in data) || data.postFeedback in ['too_easy', 'calibrated', 'too_hard'])
+        && isOptionalString(data, 'notes', 1000)
+        && isOptionalString(data, 'startedAt', 40)
+        && isOptionalString(data, 'completedAt', 40)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidPersonalRecord(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'exerciseId', 'exerciseName', 'metricType', 'value',
+          'unit', 'bodyweightAtPr', 'isStrict', 'aiVideoVerified', 'achievedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'exerciseId', 'exerciseName', 'metricType', 'value',
+          'unit', 'bodyweightAtPr', 'isStrict', 'aiVideoVerified', 'aiAnalysisId',
+          'achievedAt', 'notes'
+        ])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.exerciseId, 120)
+        && isNonEmptyString(data.exerciseName, 120)
+        && data.metricType in ['1rm_kg', 'hold_sec', 'reps']
+        && data.value is number && data.value >= 0 && data.value <= 600
+        && data.unit in ['kg', 'sec', 'reps']
+        && data.bodyweightAtPr is number && data.bodyweightAtPr >= 35 && data.bodyweightAtPr <= 180
+        && data.isStrict is bool
+        && data.aiVideoVerified is bool
+        && isOptionalString(data, 'aiAnalysisId', 120)
+        && isNonEmptyString(data.achievedAt, 40)
+        && isOptionalString(data, 'notes', 240);
+    }
+
+    function isValidAiHistoryEntry(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'kind', 'title', 'promptOrMeta',
+          'structuredResultJson', 'proposedActions', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'kind', 'title', 'promptOrMeta',
+          'structuredResultJson', 'proposedActions', 'appliedAt',
+          'undoneAt', 'previousStateSnapshotJson', 'createdAt'
+        ])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.ownerId, 128)
+        && data.kind in ['video', 'coach_diff', 'cycle_review']
+        && isNonEmptyString(data.title, 160)
+        && data.promptOrMeta is string && data.promptOrMeta.size() <= 600
+        && data.structuredResultJson is string && data.structuredResultJson.size() <= 12000
+        && data.proposedActions is list && data.proposedActions.size() <= 6
+        && isOptionalString(data, 'appliedAt', 40)
+        && isOptionalString(data, 'undoneAt', 40)
+        && isOptionalString(data, 'previousStateSnapshotJson', 12000)
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    match /athlete_profiles/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && request.resource.data.ownerId == userId && isValidAthleteProfile(request.resource.data);
+      allow update: if isOwner(userId) && ownerIdUnchanged() && isValidAthleteProfile(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    match /bodyweight_logs/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isCreatingAsOwner() && isValidBodyweightLog(request.resource.data);
+      allow update: if isDocOwner() && ownerIdUnchanged() && isValidBodyweightLog(request.resource.data);
+    }
+
+    match /goals/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isCreatingAsOwner() && isValidGoal(request.resource.data);
+      allow update: if isDocOwner() && ownerIdUnchanged() && isValidGoal(request.resource.data);
+    }
+
+    match /equipment_profiles/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isCreatingAsOwner() && isValidEquipmentProfile(request.resource.data);
+      allow update: if isDocOwner() && ownerIdUnchanged() && isValidEquipmentProfile(request.resource.data);
+    }
+
+    match /exercise_catalog/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isCreatingAsOwner() && isValidExerciseCatalogEntry(request.resource.data);
+      allow update: if isDocOwner() && ownerIdUnchanged() && isValidExerciseCatalogEntry(request.resource.data);
+    }
+
+    match /exercise_preferences/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isCreatingAsOwner() && isValidExercisePreference(request.resource.data);
+      allow update: if isDocOwner() && ownerIdUnchanged() && isValidExercisePreference(request.resource.data);
+    }
+
+    match /weekly_schedules/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isCreatingAsOwner() && isValidWeeklySchedule(request.resource.data);
+      allow update: if isDocOwner() && ownerIdUnchanged() && isValidWeeklySchedule(request.resource.data);
+    }
+
+    match /climbing_logs/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isCreatingAsOwner() && isValidClimbingLog(request.resource.data);
+      allow update: if isDocOwner() && ownerIdUnchanged() && isValidClimbingLog(request.resource.data);
+    }
+
+    match /tendon_checkins/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isCreatingAsOwner() && isValidTendonCheckin(request.resource.data);
+      allow update: if isDocOwner() && ownerIdUnchanged() && isValidTendonCheckin(request.resource.data);
+    }
+
+    match /workout_sessions/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isCreatingAsOwner() && isValidWorkoutSession(request.resource.data);
+      allow update: if isDocOwner() && ownerIdUnchanged() && isValidWorkoutSession(request.resource.data);
+    }
+
+    match /personal_records/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isCreatingAsOwner() && isValidPersonalRecord(request.resource.data);
+      allow update: if isDocOwner() && ownerIdUnchanged() && isValidPersonalRecord(request.resource.data);
+    }
+
+    match /ai_history/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isCreatingAsOwner() && isValidAiHistoryEntry(request.resource.data);
+      allow update: if isDocOwner() && ownerIdUnchanged() && isValidAiHistoryEntry(request.resource.data);
+    }
+
+    // Server-owned private AI key vault: client SDK never reads or writes directly.
+    match /user_ai_configs/{userId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

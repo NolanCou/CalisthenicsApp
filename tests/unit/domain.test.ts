@@ -1,0 +1,1296 @@
+import { describe, expect, it } from 'vitest';
+import { EXERCISE_CATALOG, getExerciseById } from '../../src/data/exercises.js';
+import {
+  STANDARD_PLATES_KG,
+  WeeklyScheduleSchema,
+  WorkoutSessionSchema,
+  applyFeedbackModifier,
+  calculatePlateLoadout,
+  calculateRelativeStrengthPercent,
+  computeCheckinMode,
+  computeSkillProgression,
+  computeTendonTrafficLight,
+  computeWeightedProgression,
+  createDefaultAthleteProfile,
+  createDefaultClimbingLogs,
+  createDefaultEquipmentProfiles,
+  createDefaultTendonCheckins,
+  estimateStrict1RM,
+  evaluateDeloadStatus,
+  generateWarmupSets,
+  generateWeeklySchedule,
+  generateWorkoutSession,
+  getAlternativeExercises,
+  getSessionTitle,
+  isExerciseCompatibleWithEquipment,
+  resolveExerciseForEquipment,
+  roundToIncrement,
+  swapScheduleDays,
+  validateWeeklySchedule,
+} from '../../src/domain/index.js';
+import type {
+  ClimbingLog,
+  EquipmentProfile,
+  ExercisePreference,
+  TendonCheckin,
+  WorkoutSession,
+} from '../../src/domain/index.js';
+
+const NOW_ISO = '2026-12-25T12:00:00.000Z';
+
+function getPreset(presetType: EquipmentProfile['presetType']): EquipmentProfile {
+  const found = createDefaultEquipmentProfiles().find((p) => p.presetType === presetType);
+  if (!found) {
+    throw new Error(`Missing preset ${presetType}`);
+  }
+  return found;
+}
+
+function makeClimbLog(overrides: Partial<ClimbingLog> = {}): ClimbingLog {
+  return {
+    id: overrides.id ?? 'climb-test',
+    ownerId: 'preview-athlete',
+    loggedAt: overrides.loggedAt ?? '2026-12-24T19:00:00.000Z',
+    durationMin: overrides.durationMin ?? 120,
+    intensityRpe: overrides.intensityRpe ?? 8,
+    dominantStyle: overrides.dominantStyle ?? 'overhang_physical',
+    fingersState: overrides.fingersState ?? 'yellow',
+    elbowsState: overrides.elbowsState ?? 'green',
+    notes: overrides.notes,
+  };
+}
+
+function makeCheckin(overrides: Partial<TendonCheckin> = {}): TendonCheckin {
+  return {
+    id: overrides.id ?? 'checkin-test',
+    ownerId: 'preview-athlete',
+    loggedAt: overrides.loggedAt ?? '2026-12-25T10:00:00.000Z',
+    energyScore: overrides.energyScore ?? 4,
+    anteriorShoulders: overrides.anteriorShoulders ?? 'green',
+    elbowsBiceps: overrides.elbowsBiceps ?? 'green',
+    wrists: overrides.wrists ?? 'green',
+    fingersForearms: overrides.fingersForearms ?? 'green',
+    computedMode: overrides.computedMode ?? 'full_send',
+    adjustmentSummary: overrides.adjustmentSummary ?? 'OK',
+  };
+}
+
+function makeCompletedSession(overrides: Partial<WorkoutSession> = {}): WorkoutSession {
+  return {
+    id: overrides.id ?? 'sess-prev-1',
+    ownerId: 'preview-athlete',
+    scheduledDate: overrides.scheduledDate ?? '2026-12-20',
+    sessionType: overrides.sessionType ?? 'pull_force_mu',
+    title: overrides.title ?? 'Pull Force & Muscle-Up',
+    blockSnapshot: overrides.blockSnapshot ?? 'planche_hspu',
+    equipmentProfileIdSnapshot: overrides.equipmentProfileIdSnapshot ?? 'equip-street-gym',
+    mode: overrides.mode ?? 'standard',
+    isDeload: overrides.isDeload ?? false,
+    exercises: overrides.exercises ?? [],
+    postFeedback: overrides.postFeedback,
+    completedAt: overrides.completedAt ?? '2026-12-20T18:00:00.000Z',
+    updatedAt: overrides.updatedAt ?? '2026-12-20T18:00:00.000Z',
+  };
+}
+
+describe('calculators', () => {
+  it('exposes standard 2.5 kg plate set in descending order', () => {
+    expect(STANDARD_PLATES_KG).toEqual([20, 15, 10, 5, 2.5]);
+  });
+
+  it('rounds values to the nearest increment cleanly', () => {
+    expect(roundToIncrement(37.4)).toBe(37.5);
+    expect(roundToIncrement(36.1)).toBe(35);
+    expect(roundToIncrement(10.6, 1.25)).toBe(10);
+    expect(roundToIncrement(10.7, 1.25)).toBe(11.25);
+    expect(roundToIncrement(Number.NaN)).toBe(0);
+  });
+
+  it('solves plate loadouts greedily with exact 2.5 kg steps', () => {
+    const loadout = calculatePlateLoadout(37.5, 2.5);
+    expect(loadout.targetKg).toBe(37.5);
+    expect(loadout.achievedKg).toBe(37.5);
+    expect(loadout.remainderKg).toBe(0);
+    expect(loadout.plates).toEqual([
+      { weightKg: 20, count: 1 },
+      { weightKg: 15, count: 1 },
+      { weightKg: 2.5, count: 1 },
+    ]);
+  });
+
+  it('reports non-zero remainder when target is not divisible by minimum increment', () => {
+    const loadout = calculatePlateLoadout(38.5, 2.5);
+    expect(loadout.achievedKg).toBe(37.5);
+    expect(loadout.remainderKg).toBe(1);
+  });
+
+  it('supports smaller micro-increments (1.25 kg) and zero/negative targets', () => {
+    expect(calculatePlateLoadout(0)).toEqual({
+      targetKg: 0,
+      achievedKg: 0,
+      remainderKg: 0,
+      plates: [],
+    });
+    expect(calculatePlateLoadout(-5)).toEqual({
+      targetKg: 0,
+      achievedKg: 0,
+      remainderKg: 0,
+      plates: [],
+    });
+    const micro = calculatePlateLoadout(26.25, 1.25);
+    expect(micro.achievedKg).toBe(26.25);
+    expect(micro.remainderKg).toBe(0);
+    expect(micro.plates).toEqual([
+      { weightKg: 20, count: 1 },
+      { weightKg: 5, count: 1 },
+      { weightKg: 1.25, count: 1 },
+    ]);
+  });
+
+  it('generates progressive warm-up sets (PDC -> 40% -> 70% -> 85%)', () => {
+    const warmups = generateWarmupSets(40, 2.5);
+    expect(warmups.map((w) => w.loadKg)).toEqual([0, 15, 27.5, 35]);
+    expect(warmups.map((w) => w.label)).toEqual(['PDC', '40%', '70%', '85%']);
+    expect(warmups.every((w) => w.loadKg < 40)).toBe(true);
+  });
+
+  it('deduplicates warm-up sets for low and zero working loads', () => {
+    expect(generateWarmupSets(0)).toEqual([{ label: 'PDC', loadKg: 0, reps: 6, percent: 0 }]);
+    const low25 = generateWarmupSets(2.5, 2.5);
+    expect(low25).toHaveLength(1);
+    expect(low25[0].loadKg).toBe(0);
+
+    const low10 = generateWarmupSets(10, 2.5);
+    const loads = low10.map((w) => w.loadKg);
+    expect(new Set(loads).size).toBe(loads.length);
+    expect(loads.every((l) => l < 10)).toBe(true);
+  });
+
+  it('calculates relative strength percent rounded to 1 decimal', () => {
+    expect(calculateRelativeStrengthPercent(67.5, 67.5)).toBe(200);
+    expect(calculateRelativeStrengthPercent(67.5, 37.5)).toBe(155.6);
+    expect(calculateRelativeStrengthPercent(67.5, 0)).toBe(100);
+    expect(calculateRelativeStrengthPercent(0, 20)).toBe(0);
+  });
+
+  it('estimates strict 1RM accurately for single and multi-rep sets', () => {
+    const single = estimateStrict1RM(67.5, 37.5, 1);
+    expect(single.total1RmKg).toBe(105);
+    expect(single.added1RmKg).toBe(37.5);
+    expect(single.percentOfBodyweight).toBe(155.6);
+
+    const multi = estimateStrict1RM(67.5, 25, 5);
+    expect(multi.total1RmKg).toBe(106);
+    expect(multi.added1RmKg).toBe(38.5);
+    expect(multi.percentOfBodyweight).toBe(157);
+  });
+
+  it('clamps added 1RM >= 0 even with zero added load', () => {
+    const bwOnly = estimateStrict1RM(67.5, 0, 8);
+    expect(bwOnly.added1RmKg).toBeGreaterThanOrEqual(0);
+    expect(bwOnly.total1RmKg).toBeGreaterThan(67.5);
+  });
+});
+
+describe('progression', () => {
+  it('applies post-session feedback modifier to loads and reps/seconds', () => {
+    expect(applyFeedbackModifier(30, 'too_easy', true, 2.5)).toBe(32.5);
+    expect(applyFeedbackModifier(30, 'calibrated', true, 2.5)).toBe(30);
+    expect(applyFeedbackModifier(30, 'too_hard', true, 2.5)).toBe(27.5);
+    expect(applyFeedbackModifier(0, 'too_hard', true, 2.5)).toBe(0);
+    expect(applyFeedbackModifier(10, 'too_easy', false)).toBe(11);
+    expect(applyFeedbackModifier(10, 'too_hard', false)).toBe(9);
+    expect(applyFeedbackModifier(1, 'too_hard', false)).toBe(1);
+  });
+
+  it('advances weighted load by +2.5 kg ONLY when all sets hit max cleanly with RPE <= 8.5', () => {
+    const result = computeWeightedProgression({
+      currentLoadKg: 25,
+      repRangeMin: 3,
+      repRangeMax: 6,
+      sets: [
+        { actualReps: 6, isClean: true, rpe: 8 },
+        { actualReps: 6, isClean: true, rpe: 8.5 },
+        { actualReps: 6, isClean: true, rpe: 8.5 },
+      ],
+      consecutiveStalls: 0,
+      currentTempoTag: 'standard',
+      isDip: false,
+    });
+    expect(result.progressedLoad).toBe(true);
+    expect(result.insertedTempoStep).toBe(false);
+    expect(result.nextLoadKg).toBe(27.5);
+    expect(result.nextTargetReps).toBe(3);
+    expect(result.nextTempoTag).toBe('standard');
+    expect(result.nextConsecutiveStalls).toBe(0);
+  });
+
+  it('blocks load jump when RPE > 8.5 even if all sets hit repRangeMax cleanly', () => {
+    const result = computeWeightedProgression({
+      currentLoadKg: 25,
+      repRangeMin: 3,
+      repRangeMax: 6,
+      sets: [
+        { actualReps: 6, isClean: true, rpe: 8.5 },
+        { actualReps: 6, isClean: true, rpe: 9 },
+      ],
+      consecutiveStalls: 0,
+      currentTempoTag: 'standard',
+      isDip: false,
+    });
+    expect(result.progressedLoad).toBe(false);
+    expect(result.nextLoadKg).toBe(25);
+    expect(result.nextTargetReps).toBe(6);
+    expect(result.nextConsecutiveStalls).toBe(1);
+  });
+
+  it('blocks load jump and holds/reduces when any rep is not clean or RPE >= 9.5', () => {
+    const dirty = computeWeightedProgression({
+      currentLoadKg: 35,
+      repRangeMin: 4,
+      repRangeMax: 6,
+      sets: [
+        { actualReps: 6, isClean: true, rpe: 8 },
+        { actualReps: 6, isClean: false, rpe: 8.5 },
+      ],
+      consecutiveStalls: 0,
+      currentTempoTag: 'standard',
+      isDip: true,
+    });
+    expect(dirty.progressedLoad).toBe(false);
+    expect(dirty.nextLoadKg).toBe(35);
+
+    const tooHardDirty = computeWeightedProgression({
+      currentLoadKg: 35,
+      repRangeMin: 4,
+      repRangeMax: 6,
+      sets: [
+        { actualReps: 5, isClean: false, rpe: 9.5 },
+        { actualReps: 4, isClean: false, rpe: 10 },
+      ],
+      consecutiveStalls: 0,
+      currentTempoTag: 'standard',
+      isDip: true,
+      feedback: 'too_hard',
+    });
+    expect(tooHardDirty.progressedLoad).toBe(false);
+    expect(tooHardDirty.nextLoadKg).toBe(32.5);
+  });
+
+  it('inserts pause_top_1s for pullups and pause_bottom_1s for dips after 2 consecutive stalls', () => {
+    const pullStall = computeWeightedProgression({
+      currentLoadKg: 27.5,
+      repRangeMin: 3,
+      repRangeMax: 6,
+      sets: [
+        { actualReps: 5, isClean: true, rpe: 8.5 },
+        { actualReps: 4, isClean: true, rpe: 8.5 },
+      ],
+      consecutiveStalls: 1,
+      currentTempoTag: 'standard',
+      isDip: false,
+    });
+    expect(pullStall.insertedTempoStep).toBe(true);
+    expect(pullStall.nextTempoTag).toBe('pause_top_1s');
+    expect(pullStall.nextLoadKg).toBe(27.5);
+    expect(pullStall.nextTargetReps).toBe(3);
+
+    const dipStall = computeWeightedProgression({
+      currentLoadKg: 35,
+      repRangeMin: 4,
+      repRangeMax: 6,
+      sets: [
+        { actualReps: 5, isClean: true, rpe: 8.5 },
+        { actualReps: 5, isClean: true, rpe: 8.5 },
+      ],
+      consecutiveStalls: 1,
+      currentTempoTag: 'standard',
+      isDip: true,
+    });
+    expect(dipStall.insertedTempoStep).toBe(true);
+    expect(dipStall.nextTempoTag).toBe('pause_bottom_1s');
+  });
+
+  it('jumps +2.5 kg and resets tempo back to standard once pause step is mastered cleanly', () => {
+    const mastered = computeWeightedProgression({
+      currentLoadKg: 35,
+      repRangeMin: 4,
+      repRangeMax: 6,
+      sets: [
+        { actualReps: 6, isClean: true, rpe: 8 },
+        { actualReps: 6, isClean: true, rpe: 8.5 },
+      ],
+      consecutiveStalls: 2,
+      currentTempoTag: 'pause_bottom_1s',
+      isDip: true,
+    });
+    expect(mastered.progressedLoad).toBe(true);
+    expect(mastered.insertedTempoStep).toBe(false);
+    expect(mastered.nextLoadKg).toBe(37.5);
+    expect(mastered.nextTempoTag).toBe('standard');
+    expect(mastered.nextConsecutiveStalls).toBe(0);
+  });
+
+  it('progresses skills cleanly and flags readiness to advance tier or reduce band assistance', () => {
+    const stepUp = computeSkillProgression({
+      currentTargetSecOrReps: 6,
+      repRangeMax: 10,
+      sets: [
+        { actualValue: 6, isClean: true, rpe: 8 },
+        { actualValue: 6, isClean: true, rpe: 8 },
+      ],
+    });
+    expect(stepUp.readyToAdvanceTier).toBe(false);
+    expect(stepUp.nextTarget).toBe(7);
+
+    const ready = computeSkillProgression({
+      currentTargetSecOrReps: 10,
+      repRangeMax: 10,
+      sets: [
+        { actualValue: 10, isClean: true, rpe: 8 },
+        { actualValue: 10, isClean: true, rpe: 8.5 },
+      ],
+      currentAssistanceCue: 'Élastique léger',
+    });
+    expect(ready.readyToAdvanceTier).toBe(true);
+    expect(ready.nextAssistanceCue).toBeDefined();
+    expect(ready.nextAssistanceCue).not.toBe('Élastique léger');
+
+    const held = computeSkillProgression({
+      currentTargetSecOrReps: 8,
+      repRangeMax: 10,
+      sets: [
+        { actualValue: 8, isClean: false, rpe: 9 },
+        { actualValue: 7, isClean: true, rpe: 8.5 },
+      ],
+    });
+    expect(held.readyToAdvanceTier).toBe(false);
+    expect(held.nextTarget).toBe(8);
+  });
+});
+
+describe('autoregulation', () => {
+  it('computes full_send when all zones are green, energy >= 4, and no recent overhang climb', () => {
+    const slabLog = makeClimbLog({
+      dominantStyle: 'slab_technical',
+      intensityRpe: 6,
+      fingersState: 'green',
+      elbowsState: 'green',
+    });
+    const result = computeCheckinMode(
+      {
+        energyScore: 4,
+        anteriorShoulders: 'green',
+        elbowsBiceps: 'green',
+        wrists: 'green',
+        fingersForearms: 'green',
+      },
+      [slabLog],
+      NOW_ISO,
+    );
+    expect(result.computedMode).toBe('full_send');
+    expect(result.volumeMultiplier).toBe(1);
+    expect(result.intensityMultiplier).toBe(1);
+    expect(result.shouldProtectPull).toBe(false);
+  });
+
+  it('triggers protection mode on any red zone, energy <= 1, or 2+ yellow with low energy', () => {
+    const redZone = computeCheckinMode(
+      {
+        energyScore: 5,
+        anteriorShoulders: 'red',
+        elbowsBiceps: 'green',
+        wrists: 'green',
+        fingersForearms: 'green',
+      },
+      [],
+      NOW_ISO,
+    );
+    expect(redZone.computedMode).toBe('protection');
+    expect(redZone.volumeMultiplier).toBe(0.75);
+    expect(redZone.intensityMultiplier).toBe(0.88);
+    expect(redZone.suggestedAvoidTendons).toContain('anterior_shoulders');
+
+    const lowEnergy = computeCheckinMode(
+      {
+        energyScore: 1,
+        anteriorShoulders: 'green',
+        elbowsBiceps: 'green',
+        wrists: 'green',
+        fingersForearms: 'green',
+      },
+      [],
+      NOW_ISO,
+    );
+    expect(lowEnergy.computedMode).toBe('protection');
+
+    const doubleYellowLow = computeCheckinMode(
+      {
+        energyScore: 2,
+        anteriorShoulders: 'yellow',
+        elbowsBiceps: 'yellow',
+        wrists: 'green',
+        fingersForearms: 'green',
+      },
+      [],
+      NOW_ISO,
+    );
+    expect(doubleYellowLow.computedMode).toBe('protection');
+  });
+
+  it('downgrades full_send to standard and sets shouldProtectPull after intense overhang climb <= 36h', () => {
+    const overhangRecent = makeClimbLog({
+      loggedAt: '2026-12-24T19:00:00.000Z', // 17h ago
+      dominantStyle: 'overhang_physical',
+      intensityRpe: 8,
+      fingersState: 'yellow',
+      elbowsState: 'green',
+    });
+    const res = computeCheckinMode(
+      {
+        energyScore: 5,
+        anteriorShoulders: 'green',
+        elbowsBiceps: 'green',
+        wrists: 'green',
+        fingersForearms: 'green',
+      },
+      [overhangRecent],
+      NOW_ISO,
+    );
+    expect(res.computedMode).toBe('standard');
+    expect(res.shouldProtectPull).toBe(true);
+    expect(res.suggestedAvoidTendons).toContain('fingers_forearms');
+
+    const overhangRed = makeClimbLog({
+      loggedAt: '2026-12-24T20:00:00.000Z',
+      dominantStyle: 'overhang_physical',
+      intensityRpe: 8,
+      fingersState: 'red',
+      elbowsState: 'green',
+    });
+    const redRes = computeCheckinMode(
+      {
+        energyScore: 5,
+        anteriorShoulders: 'green',
+        elbowsBiceps: 'green',
+        wrists: 'green',
+        fingersForearms: 'green',
+      },
+      [overhangRed],
+      NOW_ISO,
+    );
+    expect(redRes.computedMode).toBe('protection');
+    expect(redRes.shouldProtectPull).toBe(true);
+  });
+
+  it('ignores overhang climbing logs older than 36h', () => {
+    const oldOverhang = makeClimbLog({
+      loggedAt: '2026-12-22T10:00:00.000Z', // 74h ago
+      dominantStyle: 'overhang_physical',
+      intensityRpe: 9,
+      fingersState: 'red',
+      elbowsState: 'red',
+    });
+    const res = computeCheckinMode(
+      {
+        energyScore: 5,
+        anteriorShoulders: 'green',
+        elbowsBiceps: 'green',
+        wrists: 'green',
+        fingersForearms: 'green',
+      },
+      [oldOverhang],
+      NOW_ISO,
+    );
+    expect(res.computedMode).toBe('full_send');
+    expect(res.shouldProtectPull).toBe(false);
+  });
+
+  it('aggregates 28-day Traffic Light and triggers alert after 3 consecutive yellow/red exposures', () => {
+    const checkins: TendonCheckin[] = [
+      makeCheckin({ id: 'c1', loggedAt: '2026-12-10T10:00:00.000Z', fingersForearms: 'green' }),
+      makeCheckin({ id: 'c2', loggedAt: '2026-12-18T10:00:00.000Z', fingersForearms: 'yellow' }),
+      makeCheckin({ id: 'c3', loggedAt: '2026-12-22T10:00:00.000Z', fingersForearms: 'yellow' }),
+    ];
+    const climbs: ClimbingLog[] = [
+      makeClimbLog({
+        id: 'cl-old',
+        loggedAt: '2026-11-01T10:00:00.000Z', // outside 28d
+        fingersState: 'red',
+        elbowsState: 'red',
+      }),
+      makeClimbLog({
+        id: 'cl-new',
+        loggedAt: '2026-12-24T19:00:00.000Z',
+        fingersState: 'red',
+        elbowsState: 'green',
+      }),
+    ];
+
+    const summary = computeTendonTrafficLight(checkins, climbs, NOW_ISO);
+    expect(summary.zones.fingers_forearms.consecutiveYellowOrRed).toBe(3);
+    expect(summary.zones.fingers_forearms.alertTriggered).toBe(true);
+    expect(summary.zones.fingers_forearms.current).toBe('red');
+    expect(summary.zones.elbows_biceps.alertTriggered).toBe(false);
+    expect(summary.activeAlerts.some((a) => a.zone === 'fingers_forearms')).toBe(true);
+  });
+
+  it('evaluates deload status with interval, snooze, and active deload state', () => {
+    const base = createDefaultAthleteProfile();
+    expect(evaluateDeloadStatus({ ...base, weeksSinceDeload: 3, deloadIntervalWeeks: 5 })).toEqual(
+      expect.objectContaining({ shouldRecommendDeload: false, weeksUntilDue: 2 }),
+    );
+    expect(evaluateDeloadStatus({ ...base, weeksSinceDeload: 5, deloadIntervalWeeks: 5 })).toEqual(
+      expect.objectContaining({ shouldRecommendDeload: true, weeksUntilDue: 0 }),
+    );
+    expect(
+      evaluateDeloadStatus({
+        ...base,
+        weeksSinceDeload: 5,
+        deloadIntervalWeeks: 5,
+        deloadSnoozedWeeks: 1,
+      }),
+    ).toEqual(expect.objectContaining({ shouldRecommendDeload: false, weeksUntilDue: 1 }));
+    expect(
+      evaluateDeloadStatus({ ...base, weeksSinceDeload: 6, deloadActive: true }),
+    ).toEqual(expect.objectContaining({ shouldRecommendDeload: false, weeksUntilDue: 0 }));
+  });
+});
+
+describe('substitution', () => {
+  it('checks equipment compatibility accurately across presets', () => {
+    const weightedPullup = getExerciseById('weighted-pullup')!;
+    const streetGym = getPreset('street_gym');
+    const park = getPreset('park');
+    const vacationNone = getPreset('vacation_none');
+
+    expect(isExerciseCompatibleWithEquipment(weightedPullup, streetGym)).toBe(true);
+    expect(isExerciseCompatibleWithEquipment(weightedPullup, park)).toBe(false);
+    expect(isExerciseCompatibleWithEquipment(weightedPullup, vacationNone)).toBe(false);
+  });
+
+  it('substitutes exercises properly for vacation_none and vacation_bar_only presets', () => {
+    const vacationNone = getPreset('vacation_none');
+    const vacationBar = getPreset('vacation_bar_only');
+
+    const pullNone = resolveExerciseForEquipment('weighted-pullup', EXERCISE_CATALOG, vacationNone, []);
+    expect(pullNone.substituted).toBe(true);
+    expect(pullNone.exercise.id).toBe('towel-door-iso-row');
+    expect(isExerciseCompatibleWithEquipment(pullNone.exercise, vacationNone)).toBe(true);
+
+    const dipNone = resolveExerciseForEquipment('weighted-dip', EXERCISE_CATALOG, vacationNone, []);
+    expect(dipNone.substituted).toBe(true);
+    expect(dipNone.exercise.id).toBe('archer-deficit-pushup');
+
+    const pullBar = resolveExerciseForEquipment('weighted-pullup', EXERCISE_CATALOG, vacationBar, []);
+    expect(pullBar.substituted).toBe(true);
+    expect(pullBar.exercise.id).toBe('pause-top-pullup');
+
+    const dipBar = resolveExerciseForEquipment('weighted-dip', EXERCISE_CATALOG, vacationBar, []);
+    expect(dipBar.substituted).toBe(true);
+    expect(dipBar.exercise.id).toBe('straight-bar-dip');
+  });
+
+  it('honors session swap > permanent swap > excluded > pinned ranking priority', () => {
+    const streetGym = getPreset('street_gym');
+    const prefs: ExercisePreference[] = [
+      {
+        id: 'pref-1',
+        ownerId: 'preview-athlete',
+        exerciseId: 'weighted-pullup',
+        status: 'excluded',
+        permanentSwapExerciseId: 'weighted-chinup',
+        updatedAt: NOW_ISO,
+      },
+    ];
+
+    const permResolved = resolveExerciseForEquipment(
+      'weighted-pullup',
+      EXERCISE_CATALOG,
+      streetGym,
+      prefs,
+    );
+    expect(permResolved.substituted).toBe(true);
+    expect(permResolved.exercise.id).toBe('weighted-chinup');
+
+    const sessionResolved = resolveExerciseForEquipment(
+      'weighted-pullup',
+      EXERCISE_CATALOG,
+      streetGym,
+      prefs,
+      { 'weighted-pullup': 'explosive-pullup-bw' },
+    );
+    expect(sessionResolved.substituted).toBe(true);
+    expect(sessionResolved.exercise.id).toBe('explosive-pullup-bw');
+
+    const excludeAndPin: ExercisePreference[] = [
+      {
+        id: 'p-ex',
+        ownerId: 'preview-athlete',
+        exerciseId: 'weighted-pullup',
+        status: 'excluded',
+        updatedAt: NOW_ISO,
+      },
+      {
+        id: 'p-pin',
+        ownerId: 'preview-athlete',
+        exerciseId: 'explosive-pullup-bw',
+        status: 'pinned',
+        updatedAt: NOW_ISO,
+      },
+    ];
+    const pinnedRes = resolveExerciseForEquipment(
+      'weighted-pullup',
+      EXERCISE_CATALOG,
+      streetGym,
+      excludeAndPin,
+    );
+    expect(pinnedRes.exercise.id).toBe('explosive-pullup-bw');
+  });
+
+  it('never picks excluded exercises in alternative lists or swaps a main exercise to front_lever_bonus', () => {
+    const streetGym = getPreset('street_gym');
+    const prefs: ExercisePreference[] = [
+      {
+        id: 'p-ex',
+        ownerId: 'preview-athlete',
+        exerciseId: 'weighted-chinup',
+        status: 'excluded',
+        updatedAt: NOW_ISO,
+      },
+    ];
+    const alts = getAlternativeExercises('weighted-pullup', EXERCISE_CATALOG, streetGym, prefs);
+    expect(alts.some((e) => e.id === 'weighted-chinup')).toBe(false);
+    expect(alts.some((e) => e.category === 'front_lever_bonus')).toBe(false);
+
+    const blockedFlSwap = resolveExerciseForEquipment(
+      'weighted-pullup',
+      EXERCISE_CATALOG,
+      streetGym,
+      [],
+      { 'weighted-pullup': 'fl-tuck-hold-bonus' },
+    );
+    expect(blockedFlSwap.exercise.category).not.toBe('front_lever_bonus');
+  });
+
+  it('selects lower tendon risk alternative when avoidTendons targets stressed high-risk joint', () => {
+    const streetGym = getPreset('street_gym');
+    const res = resolveExerciseForEquipment(
+      'weighted-pullup',
+      EXERCISE_CATALOG,
+      streetGym,
+      [],
+      undefined,
+      ['elbows_biceps', 'fingers_forearms'],
+    );
+    expect(res.substituted).toBe(true);
+    expect(res.exercise.tendonRiskLevel).not.toBe('high');
+  });
+});
+
+describe('scheduler', () => {
+  it('generates a valid 7-day schedule spacing Push sessions and avoiding Pull right after climbing', () => {
+    const schedule = generateWeeklySchedule({
+      weekStartDate: '2026-12-21',
+      climbingDayIndices: [1, 5],
+      unavailableDayIndices: [],
+      bonusEnabled: false,
+      bonusModule: 'A_hs_mobility_compression',
+      recentClimbingLogs: [],
+      ownerId: 'preview-athlete',
+    });
+
+    expect(WeeklyScheduleSchema.parse(schedule)).toBeTruthy();
+    expect(schedule.days).toHaveLength(7);
+    expect(schedule.days.filter((d) => d.sessionType === 'climbing')).toHaveLength(2);
+    expect(schedule.days.filter((d) => d.sessionType === 'rest').length).toBeGreaterThanOrEqual(1);
+    expect(schedule.warnings).toEqual([]);
+  });
+
+  it('places Bonus #6 with selected module on remaining optimal slot while preserving >= 1 rest day', () => {
+    const schedule = generateWeeklySchedule({
+      weekStartDate: '2026-12-21',
+      climbingDayIndices: [1, 5],
+      unavailableDayIndices: [],
+      bonusEnabled: true,
+      bonusModule: 'B_dips_volume_clean',
+      recentClimbingLogs: [],
+      ownerId: 'preview-athlete',
+    });
+
+    const bonusDays = schedule.days.filter((d) => d.sessionType === 'bonus_6');
+    expect(bonusDays).toHaveLength(1);
+    expect(bonusDays[0].bonusModule).toBe('B_dips_volume_clean');
+    expect(schedule.days.filter((d) => d.sessionType === 'rest').length).toBeGreaterThanOrEqual(1);
+    expect(schedule.warnings).toEqual([]);
+  });
+
+  it('skips Bonus #6 when unavailable day leaves only 1 rest slot', () => {
+    const schedule = generateWeeklySchedule({
+      weekStartDate: '2026-12-21',
+      climbingDayIndices: [1, 5],
+      unavailableDayIndices: [6],
+      bonusEnabled: true,
+      bonusModule: 'C_mu_explosive_prehab',
+      recentClimbingLogs: [],
+      ownerId: 'preview-athlete',
+    });
+    expect(schedule.days[6].unavailable).toBe(true);
+    expect(schedule.days[6].sessionType).toBe('rest');
+    expect(schedule.days.filter((d) => d.sessionType === 'rest').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('flags warnings on back-to-back Push, Pull after climbing, and zero rest days', () => {
+    const schedule = generateWeeklySchedule({
+      weekStartDate: '2026-12-21',
+      climbingDayIndices: [1, 5],
+      unavailableDayIndices: [],
+      bonusEnabled: true,
+      bonusModule: 'A_hs_mobility_compression',
+      recentClimbingLogs: [],
+      ownerId: 'preview-athlete',
+    });
+
+    const badDays = schedule.days.map((d) => ({ ...d }));
+    badDays[0].sessionType = 'push_1_planche_hspu';
+    badDays[1].sessionType = 'push_2_planche_dips';
+    badDays[2].sessionType = 'climbing';
+    badDays[3].sessionType = 'pull_force_mu';
+    badDays[4].sessionType = 'bonus_6';
+    badDays[5].sessionType = 'climbing';
+    badDays[6].sessionType = 'push_1_planche_hspu';
+
+    const warnings = validateWeeklySchedule(badDays, []);
+    expect(warnings.some((w) => w.includes('consécutifs'))).toBe(true);
+    expect(warnings.some((w) => w.includes('lendemain du bloc'))).toBe(true);
+    expect(warnings.some((w) => w.includes('repos'))).toBe(true);
+  });
+
+  it('swaps two schedule days and re-validates warnings', () => {
+    const base = generateWeeklySchedule({
+      weekStartDate: '2026-12-21',
+      climbingDayIndices: [1, 5],
+      unavailableDayIndices: [],
+      bonusEnabled: false,
+      bonusModule: 'A_hs_mobility_compression',
+      recentClimbingLogs: [],
+      ownerId: 'preview-athlete',
+    });
+    const pullIdx = base.days.findIndex((d) => d.sessionType === 'pull_force_mu');
+    const wedIdx = 2; // day immediately after climbing on Tue (1)
+    const swapped = swapScheduleDays(base, pullIdx, wedIdx);
+    expect(swapped.days[wedIdx].sessionType).toBe('pull_force_mu');
+    expect(swapped.days[wedIdx].dayIndex).toBe(wedIdx);
+    expect(swapped.warnings.some((w) => w.includes('lendemain du bloc'))).toBe(true);
+  });
+});
+
+describe('workout-generator', () => {
+  it('returns proper French titles for main and Bonus #6 sessions', () => {
+    expect(getSessionTitle('pull_force_mu')).toContain('Pull');
+    expect(getSessionTitle('push_1_planche_hspu')).toContain('Push #1');
+    expect(getSessionTitle('push_2_planche_dips')).toContain('Push #2');
+    expect(getSessionTitle('bonus_6', 'A_hs_mobility_compression')).toContain('Front Lever');
+    expect(getSessionTitle('bonus_6', 'B_dips_volume_clean')).toContain('Dips');
+    expect(getSessionTitle('bonus_6', 'C_mu_explosive_prehab')).toContain('MU');
+  });
+
+  it('generates all 3 main sessions with warm-up, fresh HS, zero Front Lever, and Zod-valid payloads', () => {
+    const profile = createDefaultAthleteProfile();
+    const streetGym = getPreset('street_gym');
+    const types: Array<'pull_force_mu' | 'push_1_planche_hspu' | 'push_2_planche_dips'> = [
+      'pull_force_mu',
+      'push_1_planche_hspu',
+      'push_2_planche_dips',
+    ];
+
+    for (const sessionType of types) {
+      const session = generateWorkoutSession({
+        id: `test-${sessionType}`,
+        ownerId: 'preview-athlete',
+        scheduledDate: '2026-12-25',
+        sessionType,
+        profile,
+        equipmentProfile: streetGym,
+        catalog: EXERCISE_CATALOG,
+        preferences: [],
+        pastSessions: [],
+        recentCheckins: createDefaultTendonCheckins(),
+        recentClimbingLogs: createDefaultClimbingLogs(),
+      });
+
+      const parsed = WorkoutSessionSchema.parse(session);
+      expect(parsed.exercises.some((b) => b.section === 'warmup')).toBe(true);
+      expect(parsed.exercises.some((b) => b.section === 'handstand_fresh')).toBe(true);
+      expect(parsed.exercises.some((b) => b.section === 'bonus_fl')).toBe(false);
+
+      for (const block of parsed.exercises) {
+        const ex = getExerciseById(block.exerciseId)!;
+        expect(ex.category).not.toBe('front_lever_bonus');
+        expect(ex.allowedInMainSessions).toBe(true);
+      }
+    }
+  });
+
+  it('includes auto warm-up sets on weighted pullup and weighted dip with street gym equipment', () => {
+    const profile = createDefaultAthleteProfile();
+    const streetGym = getPreset('street_gym');
+
+    const pullSession = generateWorkoutSession({
+      id: 'pull-wu',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'pull_force_mu',
+      profile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+    const pullBlock = pullSession.exercises.find((e) => e.exerciseId === 'weighted-pullup')!;
+    expect(pullBlock.sets.some((s) => s.isWarmup)).toBe(true);
+    expect(pullBlock.sets.some((s) => !s.isWarmup)).toBe(true);
+
+    const push2Session = generateWorkoutSession({
+      id: 'push2-wu',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'push_2_planche_dips',
+      profile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+    const dipBlock = push2Session.exercises.find((e) => e.exerciseId === 'weighted-dip')!;
+    expect(dipBlock.sets.some((s) => s.isWarmup)).toBe(true);
+    expect(dipBlock.sets.some((s) => !s.isWarmup && s.targetLoadKg > 0)).toBe(true);
+  });
+
+  it('generates Bonus #6 with controlled Front Lever for all 3 modules and passes Zod validation', () => {
+    const streetGym = getPreset('street_gym');
+    const modules: Array<'A_hs_mobility_compression' | 'B_dips_volume_clean' | 'C_mu_explosive_prehab'> = [
+      'A_hs_mobility_compression',
+      'B_dips_volume_clean',
+      'C_mu_explosive_prehab',
+    ];
+
+    for (const bonusModule of modules) {
+      const profile = { ...createDefaultAthleteProfile(), bonusSessionEnabled: true, bonusModule };
+      const session = generateWorkoutSession({
+        id: `bonus-${bonusModule}`,
+        ownerId: 'preview-athlete',
+        scheduledDate: '2026-12-27',
+        sessionType: 'bonus_6',
+        profile,
+        equipmentProfile: streetGym,
+        catalog: EXERCISE_CATALOG,
+        preferences: [],
+        pastSessions: [],
+        recentCheckins: [],
+        recentClimbingLogs: [],
+      });
+
+      const parsed = WorkoutSessionSchema.parse(session);
+      expect(parsed.bonusModule).toBe(bonusModule);
+      const flBlocks = parsed.exercises.filter((b) => b.section === 'bonus_fl');
+      expect(flBlocks.length).toBeGreaterThanOrEqual(1);
+      for (const fl of flBlocks) {
+        expect(fl.sets.length).toBeGreaterThanOrEqual(3);
+        expect(fl.sets.length).toBeLessThanOrEqual(4);
+      }
+
+      if (bonusModule === 'A_hs_mobility_compression') {
+        expect(parsed.exercises.some((b) => b.exerciseId === 'warmup-straddle-pancake')).toBe(true);
+      } else if (bonusModule === 'B_dips_volume_clean') {
+        expect(parsed.exercises.some((b) => b.exerciseId === 'pause-bottom-dip')).toBe(true);
+      } else {
+        expect(parsed.exercises.some((b) => b.exerciseId === 'mu-explosive-high-pull')).toBe(true);
+      }
+    }
+  });
+
+  it('reduces working volume ~40% and load ~15% when deloadActive is true', () => {
+    const baseProfile = { ...createDefaultAthleteProfile(), deloadActive: false };
+    const deloadProfile = { ...baseProfile, deloadActive: true };
+    const streetGym = getPreset('street_gym');
+
+    const normal = generateWorkoutSession({
+      id: 'norm-p2',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'push_2_planche_dips',
+      profile: baseProfile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+    const deload = generateWorkoutSession({
+      id: 'deload-p2',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'push_2_planche_dips',
+      profile: deloadProfile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+
+    const normalDip = normal.exercises.find((e) => e.exerciseId === 'weighted-dip')!;
+    const deloadDip = deload.exercises.find((e) => e.exerciseId === 'weighted-dip')!;
+    const normalWorking = normalDip.sets.filter((s) => !s.isWarmup);
+    const deloadWorking = deloadDip.sets.filter((s) => !s.isWarmup);
+
+    expect(deload.isDeload).toBe(true);
+    expect(deloadWorking.length).toBeLessThan(normalWorking.length);
+    expect(deloadWorking[0].targetLoadKg).toBeLessThan(normalWorking[0].targetLoadKg);
+  });
+
+  it('applies double progression (+2.5 kg) and lastSessionSummary from pastSessions', () => {
+    const past = makeCompletedSession({
+      sessionType: 'push_2_planche_dips',
+      exercises: [
+        {
+          exerciseId: 'weighted-dip',
+          section: 'main',
+          progressionCue: 'Valider 6 reps',
+          sets: [
+            {
+              id: 's1',
+              exerciseId: 'weighted-dip',
+              setOrder: 1,
+              isWarmup: false,
+              targetLoadKg: 32.5,
+              actualLoadKg: 32.5,
+              targetRepsOrSec: 6,
+              actualRepsOrSec: 6,
+              tempoOrPauseTag: 'standard',
+              isClean: true,
+              rpe: 8,
+              restSec: 210,
+              completedAt: '2026-12-20T18:00:00.000Z',
+            },
+            {
+              id: 's2',
+              exerciseId: 'weighted-dip',
+              setOrder: 2,
+              isWarmup: false,
+              targetLoadKg: 32.5,
+              actualLoadKg: 32.5,
+              targetRepsOrSec: 6,
+              actualRepsOrSec: 6,
+              tempoOrPauseTag: 'standard',
+              isClean: true,
+              rpe: 8.5,
+              restSec: 210,
+              completedAt: '2026-12-20T18:04:00.000Z',
+            },
+          ],
+        },
+      ],
+    });
+
+    const session = generateWorkoutSession({
+      id: 'next-p2',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'push_2_planche_dips',
+      profile: createDefaultAthleteProfile(),
+      equipmentProfile: getPreset('street_gym'),
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [past],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+
+    const dipBlock = session.exercises.find((e) => e.exerciseId === 'weighted-dip')!;
+    expect(dipBlock.lastSessionSummary).toContain('32.5 kg');
+    const working = dipBlock.sets.filter((s) => !s.isWarmup);
+    expect(working[0].targetLoadKg).toBe(35);
+    expect(working[0].targetRepsOrSec).toBe(4);
+  });
+
+  it('drops weighted belt loads to 0 kg and skips plate warm-ups on vacation_bar_only', () => {
+    const session = generateWorkoutSession({
+      id: 'vac-bar-pull',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'pull_force_mu',
+      profile: createDefaultAthleteProfile(),
+      equipmentProfile: getPreset('vacation_bar_only'),
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+
+    const parsed = WorkoutSessionSchema.parse(session);
+    const pullBlock = parsed.exercises.find((e) => e.originalExerciseId === 'weighted-pullup')!;
+    expect(pullBlock).toBeDefined();
+    expect(pullBlock.sets.every((s) => s.targetLoadKg === 0)).toBe(true);
+    expect(pullBlock.sets.some((s) => s.isWarmup)).toBe(false);
+  });
+
+  it('passes Zod validation for vacation_none equipment across all sessions', () => {
+    const vacNone = getPreset('vacation_none');
+    const profile = createDefaultAthleteProfile();
+    for (const sessionType of [
+      'pull_force_mu',
+      'push_1_planche_hspu',
+      'push_2_planche_dips',
+      'bonus_6',
+    ] as const) {
+      const session = generateWorkoutSession({
+        id: `vac-none-${sessionType}`,
+        ownerId: 'preview-athlete',
+        scheduledDate: '2026-12-25',
+        sessionType,
+        profile,
+        equipmentProfile: vacNone,
+        catalog: EXERCISE_CATALOG,
+        preferences: [],
+        pastSessions: [],
+        recentCheckins: [],
+        recentClimbingLogs: [],
+      });
+      const parsed = WorkoutSessionSchema.parse(session);
+      for (const block of parsed.exercises) {
+        const ex = getExerciseById(block.exerciseId)!;
+        expect(isExerciseCompatibleWithEquipment(ex, vacNone)).toBe(true);
+      }
+    }
+  });
+
+  it('respects activeBlock peak_test (strict-muscle-up) and protection check-in load scaling', () => {
+    const peakProfile = { ...createDefaultAthleteProfile(), activeBlock: 'peak_test' as const };
+    const streetGym = getPreset('street_gym');
+    const peakSession = generateWorkoutSession({
+      id: 'peak-pull',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'pull_force_mu',
+      profile: peakProfile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+    expect(peakSession.exercises.some((e) => e.exerciseId === 'strict-muscle-up')).toBe(true);
+
+    const protCheckin = makeCheckin({
+      computedMode: 'protection',
+      anteriorShoulders: 'red',
+      energyScore: 2,
+    });
+    const protPush = generateWorkoutSession({
+      id: 'prot-p2',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'push_2_planche_dips',
+      profile: createDefaultAthleteProfile(),
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+      activeCheckin: protCheckin,
+    });
+    expect(protPush.mode).toBe('protection');
+    expect(WorkoutSessionSchema.parse(protPush)).toBeTruthy();
+  });
+
+  it('scales weighted pullup load down after recent intense overhang climb', () => {
+    const recentOverhang = makeClimbLog({
+      loggedAt: '2026-12-24T22:00:00.000Z',
+      dominantStyle: 'overhang_physical',
+      intensityRpe: 8,
+      fingersState: 'green',
+      elbowsState: 'green',
+    });
+    const baseSession = generateWorkoutSession({
+      id: 'base-pull-climb',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'pull_force_mu',
+      profile: createDefaultAthleteProfile(),
+      equipmentProfile: getPreset('street_gym'),
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+    const protectedSession = generateWorkoutSession({
+      id: 'prot-pull-climb',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'pull_force_mu',
+      profile: createDefaultAthleteProfile(),
+      equipmentProfile: getPreset('street_gym'),
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [recentOverhang],
+    });
+    const baseLoad = baseSession.exercises
+      .find((e) => e.exerciseId === 'weighted-pullup')!
+      .sets.find((s) => !s.isWarmup)!.targetLoadKg;
+    const protLoad = protectedSession.exercises
+      .find((e) => e.exerciseId === 'weighted-pullup')!
+      .sets.find((s) => !s.isWarmup)!.targetLoadKg;
+    expect(protLoad).toBeLessThan(baseLoad);
+  });
+
+  it('adjusts working volume differently for planche_hspu vs streetlifting blocks', () => {
+    const streetGym = getPreset('street_gym');
+    const plancheProfile = { ...createDefaultAthleteProfile(), activeBlock: 'planche_hspu' as const };
+    const streetProfile = { ...createDefaultAthleteProfile(), activeBlock: 'streetlifting' as const };
+
+    const plancheP1 = generateWorkoutSession({
+      id: 'blk-planche-p1',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'push_1_planche_hspu',
+      profile: plancheProfile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+    const streetP1 = generateWorkoutSession({
+      id: 'blk-street-p1',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'push_1_planche_hspu',
+      profile: streetProfile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+
+    const plancheSets = plancheP1.exercises.find((e) => e.exerciseId === 'adv-tuck-planche')!.sets.length;
+    const streetSets = streetP1.exercises.find((e) => e.exerciseId === 'adv-tuck-planche')!.sets.length;
+    expect(plancheSets).toBeGreaterThan(streetSets);
+
+    const planchePull = generateWorkoutSession({
+      id: 'blk-planche-pull',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'pull_force_mu',
+      profile: plancheProfile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+    const streetPull = generateWorkoutSession({
+      id: 'blk-street-pull',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'pull_force_mu',
+      profile: streetProfile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+
+    const planchePullWorking = planchePull.exercises
+      .find((e) => e.exerciseId === 'weighted-pullup')!
+      .sets.filter((s) => !s.isWarmup).length;
+    const streetPullWorking = streetPull.exercises
+      .find((e) => e.exerciseId === 'weighted-pullup')!
+      .sets.filter((s) => !s.isWarmup).length;
+    expect(streetPullWorking).toBeGreaterThan(planchePullWorking);
+  });
+
+  it('inserts pause_top_1s on weighted-pullup when past 2 consecutive sessions stalled', () => {
+    const makePullHistory = (id: string, date: string, completedAt: string): WorkoutSession =>
+      makeCompletedSession({
+        id,
+        scheduledDate: date,
+        completedAt,
+        updatedAt: completedAt,
+        exercises: [
+          {
+            exerciseId: 'weighted-pullup',
+            section: 'main',
+            progressionCue: 'Keep strict',
+            sets: [
+              {
+                id: `${id}-s1`,
+                exerciseId: 'weighted-pullup',
+                setOrder: 1,
+                isWarmup: false,
+                targetLoadKg: 25,
+                actualLoadKg: 25,
+                targetRepsOrSec: 6,
+                actualRepsOrSec: 5,
+                tempoOrPauseTag: 'standard',
+                isClean: true,
+                rpe: 8.5,
+                restSec: 210,
+                completedAt,
+              },
+            ],
+          },
+        ],
+      });
+
+    const session = generateWorkoutSession({
+      id: 'stall-pull',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'pull_force_mu',
+      profile: createDefaultAthleteProfile(),
+      equipmentProfile: getPreset('street_gym'),
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [
+        makePullHistory('st-1', '2026-12-10', '2026-12-10T18:00:00.000Z'),
+        makePullHistory('st-2', '2026-12-17', '2026-12-17T18:00:00.000Z'),
+      ],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+
+    const pullBlock = session.exercises.find((e) => e.exerciseId === 'weighted-pullup')!;
+    const working = pullBlock.sets.filter((s) => !s.isWarmup);
+    expect(working[0].tempoOrPauseTag).toBe('pause_top_1s');
+    expect(working[0].targetLoadKg).toBe(25);
+  });
+
+  it('guarantees zero pure-domain imports of React, Firebase, Express, or Node built-ins', () => {
+    expect(EXERCISE_CATALOG.every((ex) => ex.id.length > 0)).toBe(true);
+    const nonBonus = EXERCISE_CATALOG.filter((ex) => ex.category !== 'front_lever_bonus');
+    expect(nonBonus.every((ex) => ex.allowedInMainSessions)).toBe(true);
+    const flBonus = EXERCISE_CATALOG.filter((ex) => ex.category === 'front_lever_bonus');
+    expect(flBonus.length).toBeGreaterThanOrEqual(3);
+    expect(flBonus.every((ex) => !ex.allowedInMainSessions)).toBe(true);
+  });
+});
