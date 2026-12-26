@@ -2,9 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Moon, Play, Sun } from 'lucide-react';
 import { useTraining } from '../lib/training-store.tsx';
 import { Badge, Button, Card, SegmentedTabs } from '../components/ui/Primitives.tsx';
-import { BLOCK_LABELS, SESSION_TYPE_LABELS } from '../components/ui/domain-labels.ts';
-import { WeekPlanner } from '../components/planning/WeekPlanner.tsx';
-import { BonusModuleCard } from '../components/planning/BonusModuleCard.tsx';
+import { BLOCK_LABELS } from '../components/ui/domain-labels.ts';
+import { CyclePlanner } from '../components/planning/CyclePlanner.tsx';
 import { WorkoutManagerPanel } from '../components/planning/WorkoutManagerPanel.tsx';
 import { CheckInCard } from '../components/workout/CheckInCard.tsx';
 import { ClimbingQuickLog } from '../components/planning/ClimbingQuickLog.tsx';
@@ -18,6 +17,7 @@ interface SetupPageProps {
   onSubTabChange?: (next: SetupSubTab) => void;
   onLaunchWorkout: () => void;
   onLaunchTemplate?: (templateId: string) => void;
+  onAskAiCoach?: (prompt: string) => void;
 }
 
 export function SetupPage({
@@ -25,6 +25,7 @@ export function SetupPage({
   onSubTabChange,
   onLaunchWorkout,
   onLaunchTemplate,
+  onAskAiCoach,
 }: SetupPageProps) {
   const {
     theme,
@@ -35,7 +36,8 @@ export function SetupPage({
     workoutTemplates,
     equipmentProfiles,
     activeEquipmentProfile,
-    weeklySchedule,
+    trainingCycle,
+    todayCycleInfo,
     todayPlannedType,
     activeCheckin,
     climbingLogs,
@@ -43,10 +45,14 @@ export function SetupPage({
     switchBlock,
     switchEquipmentProfile,
     saveCustomEquipmentProfile,
-    toggleBonusSession,
-    regenerateSchedule,
-    swapDays,
-    overrideDayAndReplan,
+    swapCycleDays,
+    assignTemplateToCycleDay,
+    appendTemplateToCycle,
+    resizeCycle,
+    removeCycleDay,
+    setCycleTodayIndex,
+    setCycleAdaptationMode,
+    optimizeCycle,
     submitCheckin,
     triggerDeload,
     snoozeDeload,
@@ -59,6 +65,7 @@ export function SetupPage({
   } = useTraining();
 
   const [subTab, setSubTab] = useState<SetupSubTab>(initialSubTab);
+  const [templateToEditId, setTemplateToEditId] = useState<string | null>(null);
 
   useEffect(() => {
     setSubTab(initialSubTab);
@@ -69,12 +76,20 @@ export function SetupPage({
     onSubTabChange?.(next);
   }
 
+  function handleAskAiCycle() {
+    const prompt =
+      `Adapte mon cycle actuel (${trainingCycle.lengthDays} jours, mode ${trainingCycle.adaptationMode === 'auto' ? 'auto-adaptatif' : 'manuel'}) et mes séances types en tenant compte de ma récupération, de mes séances d'escalade et de mes objectifs. Propose des modifications précises que je pourrai appliquer en 1 clic.`;
+    if (onAskAiCoach) {
+      onAskAiCoach(prompt);
+    } else {
+      window.dispatchEvent(new CustomEvent('apex:ask-ai-coach', { detail: { prompt } }));
+    }
+  }
+
   const latestClimbingLog = useMemo(() => {
     if (climbingLogs.length === 0) return null;
     return climbingLogs.slice().sort((a, b) => b.loggedAt.localeCompare(a.loggedAt))[0];
   }, [climbingLogs]);
-
-  const todayMeta = SESSION_TYPE_LABELS[todayPlannedType];
 
   return (
     <div id="setup-page" className="space-y-4">
@@ -84,10 +99,10 @@ export function SetupPage({
             Organisation
           </p>
           <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight" style={{ color: 'var(--ink)' }}>
-            Setup &amp; Planning
+            Setup &amp; Cycle
           </h1>
           <p className="mt-0.5 text-xs font-medium" style={{ color: 'var(--muted)' }}>
-            Semaine, séances types, état tendineux &amp; matériel réunis au même endroit.
+            Cycle modulable, séances types, exercices actifs, forme &amp; matériel.
           </p>
         </div>
         <button
@@ -110,11 +125,16 @@ export function SetupPage({
       <Card id="setup-today-banner" className="surface-card flex items-center justify-between gap-3 py-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="accent">Aujourd’hui</Badge>
+            <Badge tone="accent">
+              Jour {todayCycleInfo.dayIndex + 1}/{trainingCycle.slots.length}
+            </Badge>
+            <Badge tone={trainingCycle.adaptationMode === 'auto' ? 'ok' : 'skill'}>
+              {trainingCycle.adaptationMode === 'auto' ? 'Auto' : 'Manuel'}
+            </Badge>
             <Badge tone="neutral">{BLOCK_LABELS[profile.activeBlock].shortLabel}</Badge>
           </div>
           <p className="mt-1 truncate text-sm font-extrabold" style={{ color: 'var(--ink)' }}>
-            {todayMeta.label}
+            {todayCycleInfo.label}
           </p>
         </div>
         <Button id="setup-launch-today-btn" variant="primary" onClick={onLaunchWorkout}>
@@ -128,7 +148,7 @@ export function SetupPage({
         value={subTab}
         onChange={handleTabChange}
         options={[
-          { value: 'planning', label: 'Semaine' },
+          { value: 'planning', label: 'Cycle' },
           { value: 'templates', label: 'Séances' },
           { value: 'readiness', label: 'Forme' },
           { value: 'gear', label: 'Matos' },
@@ -136,29 +156,25 @@ export function SetupPage({
       />
 
       {subTab === 'planning' ? (
-        <div className="space-y-4">
-          <WeekPlanner
-            schedule={weeklySchedule}
-            climbingLogs={climbingLogs}
-            onSwapDays={async (a, b) => {
-              await swapDays(a, b);
-            }}
-            onOverrideDayAndReplan={async (dayIndex, newSessionType) => {
-              await overrideDayAndReplan(dayIndex, newSessionType);
-            }}
-            onRegenerate={async (climbingDayIndices, unavailableDayIndices) => {
-              await regenerateSchedule({ climbingDayIndices, unavailableDayIndices });
-            }}
-          />
-
-          <BonusModuleCard
-            enabled={profile.bonusSessionEnabled}
-            activeModule={profile.bonusModule}
-            onToggle={async (enabled, mod) => {
-              await toggleBonusSession(enabled, mod);
-            }}
-          />
-        </div>
+        <CyclePlanner
+          cycle={trainingCycle}
+          todayCycleInfo={todayCycleInfo}
+          templates={workoutTemplates}
+          climbingLogs={climbingLogs}
+          onSwapDays={swapCycleDays}
+          onAssignSlot={assignTemplateToCycleDay}
+          onResizeCycle={resizeCycle}
+          onRemoveDay={removeCycleDay}
+          onSetTodayIndex={setCycleTodayIndex}
+          onSetAdaptationMode={setCycleAdaptationMode}
+          onOptimize={optimizeCycle}
+          onEditTemplate={(templateId) => {
+            setTemplateToEditId(templateId);
+            handleTabChange('templates');
+          }}
+          onOpenTemplatesTab={() => handleTabChange('templates')}
+          onAskAiToAdaptCycle={handleAskAiCycle}
+        />
       ) : null}
 
       {subTab === 'templates' ? (
@@ -166,6 +182,9 @@ export function SetupPage({
           catalog={catalog}
           templates={workoutTemplates}
           activeExerciseIds={activeExerciseIds}
+          cycle={trainingCycle}
+          initialEditTemplateId={templateToEditId}
+          onConsumeInitialEditTemplateId={() => setTemplateToEditId(null)}
           onLaunchTemplate={(templateId) => {
             if (onLaunchTemplate) {
               onLaunchTemplate(templateId);
@@ -179,6 +198,9 @@ export function SetupPage({
           onSaveTemplate={saveWorkoutTemplate}
           onDeleteTemplate={deleteWorkoutTemplate}
           onResetDefaults={resetTrainingManagerDefaults}
+          onAssignToCycleDay={assignTemplateToCycleDay}
+          onAppendToCycle={appendTemplateToCycle}
+          onAskAiCoach={handleAskAiCycle}
         />
       ) : null}
 

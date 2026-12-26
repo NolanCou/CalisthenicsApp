@@ -341,6 +341,7 @@ export const WorkoutTemplateBlockSchema = z.object({
   sets: z.number().int().min(1).max(8),
   repsOrSec: z.number().int().min(1).max(300),
   restSec: z.number().int().min(0).max(360),
+  targetLoadKg: z.number().min(0).max(200).optional(),
   circuitGroupId: z.string().max(80).optional(),
   circuitLabel: z.string().max(80).optional(),
   circuitRounds: z.number().int().min(1).max(6).optional(),
@@ -370,10 +371,36 @@ export const WorkoutTemplateSchema = z.object({
 });
 export type WorkoutTemplate = z.infer<typeof WorkoutTemplateSchema>;
 
+export const CycleSlotKindSchema = z.enum(['template', 'climbing', 'rest']);
+export type CycleSlotKind = z.infer<typeof CycleSlotKindSchema>;
+
+export const CycleSlotSchema = z.object({
+  id: z.string().min(1).max(80),
+  kind: CycleSlotKindSchema,
+  templateId: z.string().min(1).max(120).optional(),
+  unavailable: z.boolean().optional(),
+  notes: z.string().max(160).optional(),
+});
+export type CycleSlot = z.infer<typeof CycleSlotSchema>;
+
+export const CycleAdaptationModeSchema = z.enum(['auto', 'manual']);
+export type CycleAdaptationMode = z.infer<typeof CycleAdaptationModeSchema>;
+
+export const TrainingCycleSchema = z.object({
+  name: z.string().min(1).max(80),
+  lengthDays: z.number().int().min(3).max(28),
+  startDate: z.string().min(10).max(20),
+  adaptationMode: CycleAdaptationModeSchema,
+  slots: z.array(CycleSlotSchema).min(3).max(28),
+  updatedAt: z.string().min(1).max(40),
+});
+export type TrainingCycle = z.infer<typeof TrainingCycleSchema>;
+
 export const TrainingManagerConfigSchema = z.object({
   ownerId: z.string().min(1).max(128),
   activeExerciseIds: z.array(z.string().min(1).max(120)).min(1).max(120),
-  templates: z.array(WorkoutTemplateSchema).min(1).max(20),
+  templates: z.array(WorkoutTemplateSchema).min(1).max(30),
+  cycle: TrainingCycleSchema.optional(),
   updatedAt: z.string().min(1).max(40),
 });
 export type TrainingManagerConfig = z.infer<typeof TrainingManagerConfigSchema>;
@@ -429,6 +456,10 @@ export const AiProposedActionTypeSchema = z.enum([
   'update_goal_targets',
   'add_strict_pr',
   'reschedule_mode_protection',
+  'set_cycle_adaptation_mode',
+  'update_cycle',
+  'update_template_block',
+  'set_exercise_active',
 ]);
 export type AiProposedActionType = z.infer<typeof AiProposedActionTypeSchema>;
 
@@ -450,6 +481,25 @@ export const AiProposedActionSchema = z.object({
     target6mRealistic: z.number().optional(),
     target1yRealistic: z.number().optional(),
     prMetricType: z.enum(['1rm_kg', 'hold_sec', 'reps']).optional(),
+    adaptationMode: CycleAdaptationModeSchema.optional(),
+    cycleName: z.string().max(80).optional(),
+    cycleLengthDays: z.number().int().min(3).max(28).optional(),
+    cycleSlots: z
+      .array(
+        z.object({
+          kind: CycleSlotKindSchema,
+          templateId: z.string().max(120).optional(),
+        }),
+      )
+      .min(3)
+      .max(28)
+      .optional(),
+    templateId: z.string().max(120).optional(),
+    sets: z.number().int().min(1).max(8).optional(),
+    repsOrSec: z.number().int().min(1).max(300).optional(),
+    restSec: z.number().int().min(0).max(360).optional(),
+    targetLoadKg: z.number().min(0).max(200).optional(),
+    active: z.boolean().optional(),
   }),
 });
 export type AiProposedAction = z.infer<typeof AiProposedActionSchema>;

@@ -10,7 +10,7 @@ Combiner du streetlifting lesté (paliers de disques de `2,5 kg`), des figures t
 
 ## Fonctionnalités principales
 
-- **Programmation & modularité** : planning 7 jours réorganisable par glisser-déposer, prise en compte des séances d'escalade, profils matériel (dont *Mode Vacances*), gestionnaire de séances types (blocs classiques, circuits par tours, intervalles `30s / 10s`) et *Focus Pool* d'exercices actifs (32/70 par défaut).
+- **Programmation & modularité** : cycles flexibles de **3 à 28 jours** (1 semaine ou plus) réorganisables par glisser-déposer, modes **Auto-adaptatif**, **Manuel (fixe)** ou adaptation par le **Coach IA**, prise en compte des séances d'escalade, profils matériel (dont *Mode Vacances*), gestionnaire de séances (blocs classiques, circuits par tours, intervalles `30s / 10s`, lest cible) et *Focus Pool* unifié d'exercices actifs (32/70 par défaut).
 - **Progression & prévention tendineuse** : double progression calibrée sur des paliers de `2,5 kg` (`Rep Clean` + `RPE`, paliers tempo/pause automatiques sur plateau), check-in pré-séance rapide, suivi articulaire sur 4 semaines (*Tendon Traffic Light*) et gestion du deload.
 - **Interface séance mobile** : ergonomie pensée pour le téléphone (thèmes sombre et clair plein soleil, schémas vectoriels SVG, chronos repos / isométrique / `30s-10s` avec bips Web Audio API et Screen Wake Lock).
 - **Suivi & analyse vidéo** : statistiques cumulées, mur des meilleurs records stricts séparé de l'historique de progression, coffre vidéo local (comparateur ralenti côte à côte via IndexedDB) et assistant d'analyse technique vidéo / adaptation de planning via l'API Gemini côté serveur.

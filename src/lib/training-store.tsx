@@ -48,6 +48,18 @@ import {
   createDefaultWeeklySchedule,
   getMondayIsoDate,
 } from '../domain/seed-defaults.js';
+import {
+  addCycleSlot,
+  createDefaultTrainingCycle,
+  optimizeTrainingCycle,
+  removeCycleSlot,
+  resizeTrainingCycle,
+  resolveTodayFromCycle,
+  setTodayCycleDay,
+  swapCycleSlots,
+  updateCycleSlot,
+  type TodayCycleInfo,
+} from '../domain/cycle.js';
 import type {
   AiHistoryEntry,
   AiProposedAction,
@@ -55,6 +67,8 @@ import type {
   BodyweightLog,
   BonusModule,
   ClimbingLog,
+  CycleAdaptationMode,
+  CycleSlot,
   EquipmentItem,
   EquipmentProfile,
   Exercise,
@@ -66,6 +80,7 @@ import type {
   SessionType,
   TendonCheckin,
   TrainingBlock,
+  TrainingCycle,
   TrainingManagerConfig,
   WeeklySchedule,
   WorkoutSession,
@@ -74,7 +89,6 @@ import type {
 import {
   createDefaultTrainingManagerConfig,
   createDefaultWorkoutTemplates,
-  resolveTemplateForSessionType,
 } from '../domain/templates.js';
 import {
   generateWorkoutSession,
@@ -155,6 +169,9 @@ interface ActionUndoSnapshot {
   preferences: ExercisePreference[];
   weeklySchedule: WeeklySchedule;
   addedPersonalRecordIds: string[];
+  previousCycle?: TrainingCycle;
+  previousActiveExerciseIds?: string[];
+  previousModifiedTemplates?: WorkoutTemplate[];
 }
 
 export interface TrainingContextValue {
@@ -186,6 +203,8 @@ export interface TrainingContextValue {
 
   todaySession: WorkoutSession | null;
   todayPlannedType: SessionType;
+  trainingCycle: TrainingCycle;
+  todayCycleInfo: TodayCycleInfo;
   activeCheckin: TendonCheckin | undefined;
   deloadStatus: DeloadEvaluation;
   tendonSummary: TendonTrafficLightResult;
@@ -202,6 +221,16 @@ export interface TrainingContextValue {
   saveWorkoutTemplate: (template: WorkoutTemplate) => Promise<boolean>;
   deleteWorkoutTemplate: (templateId: string) => Promise<boolean>;
   resetTrainingManagerDefaults: () => Promise<boolean>;
+
+  updateTrainingCycle: (nextCycle: TrainingCycle, notice?: string) => Promise<boolean>;
+  setCycleAdaptationMode: (mode: CycleAdaptationMode) => Promise<boolean>;
+  assignTemplateToCycleDay: (dayIndex: number, slotPatch: Partial<CycleSlot>) => Promise<boolean>;
+  appendTemplateToCycle: (templateId: string) => Promise<boolean>;
+  swapCycleDays: (idxA: number, idxB: number) => Promise<boolean>;
+  resizeCycle: (newLengthDays: number) => Promise<boolean>;
+  removeCycleDay: (dayIndex: number) => Promise<boolean>;
+  setCycleTodayIndex: (dayIndex: number) => Promise<boolean>;
+  optimizeCycle: () => Promise<boolean>;
 
   updateProfile: (patch: Partial<AthleteProfile>) => Promise<boolean>;
   switchBlock: (block: TrainingBlock) => Promise<boolean>;
@@ -275,10 +304,6 @@ function toRecordDateKey(iso: string): string {
 
 function getTodayIsoDate(): string {
   return getLocalDateKey();
-}
-
-function getScheduleDayIndex(date: Date = new Date()): number {
-  return (date.getDay() + 6) % 7;
 }
 
 function scopedDocId(uid: string, entityId: string): string {
@@ -918,10 +943,25 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     [workoutSessions, climbingLogs, tendonCheckins, personalRecords, aiHistory],
   );
 
-  const todayPlannedType = useMemo<SessionType>(() => {
-    const dayIndex = getScheduleDayIndex();
-    return weeklySchedule.days.find((day) => day.dayIndex === dayIndex)?.sessionType ?? 'rest';
-  }, [weeklySchedule]);
+  const trainingCycle = useMemo<TrainingCycle>(() => {
+    return (
+      trainingConfig.cycle ??
+      createDefaultTrainingCycle(
+        trainingConfig.updatedAt,
+        weeklySchedule.weekStartDate,
+        weeklySchedule,
+      )
+    );
+  }, [trainingConfig.cycle, trainingConfig.updatedAt, weeklySchedule]);
+
+  const todayCycleInfo = useMemo<TodayCycleInfo>(() => {
+    return resolveTodayFromCycle(trainingCycle, trainingConfig.templates, getTodayIsoDate());
+  }, [trainingCycle, trainingConfig.templates]);
+
+  const todayPlannedType = useMemo<SessionType>(
+    () => todayCycleInfo.sessionType,
+    [todayCycleInfo],
+  );
 
   const activeCheckin = useMemo<TendonCheckin | undefined>(() => {
     const todayIso = getTodayIsoDate();
@@ -937,22 +977,19 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       return existingCompleted;
     }
 
-    const dayIndex = getScheduleDayIndex();
-    const todaySlot = weeklySchedule.days.find((day) => day.dayIndex === dayIndex);
-    if (!todaySlot || !isTrainableSessionType(todaySlot.sessionType)) {
+    if (todayCycleInfo.slot.kind !== 'template' || todayCycleInfo.slot.unavailable) {
       return null;
     }
 
-    const template = resolveTemplateForSessionType(
-      todaySlot.sessionType,
-      trainingConfig.templates,
-    );
+    const sessionType = isTrainableSessionType(todayCycleInfo.sessionType)
+      ? todayCycleInfo.sessionType
+      : 'bonus_6';
 
     return generateWorkoutSession({
-      id: `session-${todayIso}-${todaySlot.sessionType}`,
+      id: `session-${todayIso}-${todayCycleInfo.template?.id ?? sessionType}`,
       ownerId: user?.uid ?? profile.ownerId,
       scheduledDate: todayIso,
-      sessionType: todaySlot.sessionType,
+      sessionType,
       profile,
       equipmentProfile: activeEquipmentProfile,
       catalog: EXERCISE_CATALOG,
@@ -962,8 +999,9 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       recentClimbingLogs: climbingLogs,
       activeCheckin,
       sessionSwaps,
-      template,
+      template: todayCycleInfo.template,
       activeExerciseIds: trainingConfig.activeExerciseIds,
+      autoAdapt: trainingCycle.adaptationMode === 'auto',
     });
   }, [
     activeCheckin,
@@ -973,12 +1011,58 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     profile,
     sessionSwaps,
     tendonCheckins,
+    todayCycleInfo,
     trainingConfig.activeExerciseIds,
-    trainingConfig.templates,
+    trainingCycle.adaptationMode,
     user?.uid,
-    weeklySchedule.days,
     workoutSessions,
   ]);
+
+  const persistTrainingConfig = useCallback(
+    async (nextConfig: TrainingManagerConfig, noticeMessage?: string): Promise<boolean> => {
+      setTrainingConfig(nextConfig);
+      const activeUser = userRef.current;
+      if (!activeUser) {
+        if (noticeMessage) {
+          showNotice(`${noticeMessage} (local — connecte-toi pour synchroniser).`);
+        }
+        return true;
+      }
+      try {
+        const token = await activeUser.getIdToken();
+        const response = await fetch('/api/account/training-config', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            ...nextConfig,
+            ownerId: activeUser.uid,
+            updatedAt: new Date().toISOString(),
+          }),
+        });
+        if (!response.ok) {
+          showNotice('Impossible de sauvegarder cette configuration pour le moment.');
+          return false;
+        }
+        const payload = (await response.json()) as { config?: TrainingManagerConfig };
+        if (payload.config) {
+          setTrainingConfig(payload.config);
+        }
+        if (noticeMessage) {
+          showNotice(noticeMessage);
+        }
+        return true;
+      } catch {
+        if (noticeMessage) {
+          showNotice('Modification appliquée localement (synchronisation au retour réseau).');
+        }
+        return true;
+      }
+    },
+    [showNotice],
+  );
 
   const writeProfileInternal = useCallback(
     async (uid: string, nextProfile: AthleteProfile): Promise<void> => {
@@ -1862,6 +1946,17 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         updatedAt: now,
       };
       let scheduleDirty = false;
+      let trainingConfigDirty = false;
+      let nextCycle: TrainingCycle = {
+        ...trainingCycle,
+        slots: trainingCycle.slots.map((s) => ({ ...s })),
+      };
+      let nextActiveIds: string[] = [...trainingConfig.activeExerciseIds];
+      let nextTemplates: WorkoutTemplate[] = trainingConfig.templates.map((t) => ({
+        ...t,
+        blocks: t.blocks.map((b) => ({ ...b })),
+      }));
+      const modifiedTemplateIds = new Set<string>();
       const changedGoalIds = new Set<string>();
       const changedPrefIds = new Set<string>();
       const newPrs: PersonalRecord[] = [];
@@ -1912,38 +2007,129 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
             break;
           case 'exclude_exercise':
             if (payload.exerciseId) {
-              const existing = nextPrefs.find((p) => p.exerciseId === payload.exerciseId);
-              const id = existing?.id ?? `pref-${payload.exerciseId}`;
+              const exId = payload.exerciseId;
+              const existing = nextPrefs.find((p) => p.exerciseId === exId);
+              const id = existing?.id ?? `pref-${exId}`;
               const updated: ExercisePreference = {
                 id,
                 ownerId: uid,
-                exerciseId: payload.exerciseId,
+                exerciseId: exId,
                 status: 'excluded',
                 updatedAt: now,
               };
               nextPrefs = [
-                ...nextPrefs.filter((p) => p.exerciseId !== payload.exerciseId),
+                ...nextPrefs.filter((p) => p.exerciseId !== exId),
                 updated,
               ];
               changedPrefIds.add(id);
+              if (nextActiveIds.includes(exId) && nextActiveIds.length > 1) {
+                nextActiveIds = nextActiveIds.filter((i) => i !== exId);
+                trainingConfigDirty = true;
+              }
             }
             break;
           case 'pin_exercise':
             if (payload.exerciseId) {
-              const existing = nextPrefs.find((p) => p.exerciseId === payload.exerciseId);
-              const id = existing?.id ?? `pref-${payload.exerciseId}`;
+              const exId = payload.exerciseId;
+              const existing = nextPrefs.find((p) => p.exerciseId === exId);
+              const id = existing?.id ?? `pref-${exId}`;
               const updated: ExercisePreference = {
                 id,
                 ownerId: uid,
-                exerciseId: payload.exerciseId,
+                exerciseId: exId,
                 status: 'pinned',
                 updatedAt: now,
               };
               nextPrefs = [
-                ...nextPrefs.filter((p) => p.exerciseId !== payload.exerciseId),
+                ...nextPrefs.filter((p) => p.exerciseId !== exId),
                 updated,
               ];
               changedPrefIds.add(id);
+              if (!nextActiveIds.includes(exId)) {
+                nextActiveIds = [...nextActiveIds, exId];
+                trainingConfigDirty = true;
+              }
+            }
+            break;
+          case 'set_exercise_active':
+            if (payload.exerciseId && typeof payload.active === 'boolean') {
+              const exId = payload.exerciseId;
+              if (payload.active && !nextActiveIds.includes(exId)) {
+                nextActiveIds = [...nextActiveIds, exId];
+                trainingConfigDirty = true;
+              } else if (!payload.active && nextActiveIds.includes(exId) && nextActiveIds.length > 1) {
+                nextActiveIds = nextActiveIds.filter((i) => i !== exId);
+                trainingConfigDirty = true;
+              }
+            }
+            break;
+          case 'set_cycle_adaptation_mode':
+            if (payload.adaptationMode) {
+              if (!snapshot.previousCycle) {
+                snapshot.previousCycle = trainingCycle;
+              }
+              nextCycle = {
+                ...nextCycle,
+                adaptationMode: payload.adaptationMode,
+                updatedAt: now,
+              };
+              trainingConfigDirty = true;
+            }
+            break;
+          case 'update_cycle':
+            if (payload.cycleSlots && payload.cycleSlots.length >= 3) {
+              if (!snapshot.previousCycle) {
+                snapshot.previousCycle = trainingCycle;
+              }
+              const nextSlots: CycleSlot[] = payload.cycleSlots.slice(0, 28).map((s, idx) => ({
+                id: `day-${idx + 1}`,
+                kind: s.kind,
+                ...(s.kind === 'template' && s.templateId ? { templateId: s.templateId } : {}),
+              }));
+              nextCycle = {
+                ...nextCycle,
+                name: payload.cycleName?.trim() || nextCycle.name,
+                lengthDays: nextSlots.length,
+                slots: nextSlots,
+                updatedAt: now,
+              };
+              trainingConfigDirty = true;
+            }
+            break;
+          case 'update_template_block':
+            if (payload.templateId && payload.exerciseId) {
+              const targetIdx = nextTemplates.findIndex((t) => t.id === payload.templateId);
+              if (targetIdx >= 0) {
+                const origTpl = trainingConfig.templates.find((t) => t.id === payload.templateId);
+                if (origTpl && !modifiedTemplateIds.has(origTpl.id)) {
+                  modifiedTemplateIds.add(origTpl.id);
+                  snapshot.previousModifiedTemplates = [
+                    ...(snapshot.previousModifiedTemplates ?? []),
+                    origTpl,
+                  ];
+                }
+                nextTemplates = nextTemplates.map((tpl, idx) => {
+                  if (idx !== targetIdx) return tpl;
+                  return {
+                    ...tpl,
+                    blocks: tpl.blocks.map((b) =>
+                      b.exerciseId === payload.exerciseId
+                        ? {
+                            ...b,
+                            ...(payload.sets !== undefined ? { sets: payload.sets } : {}),
+                            ...(payload.repsOrSec !== undefined ? { repsOrSec: payload.repsOrSec } : {}),
+                            ...(payload.restSec !== undefined ? { restSec: payload.restSec } : {}),
+                            ...(payload.targetLoadKg !== undefined
+                              ? { targetLoadKg: payload.targetLoadKg }
+                              : {}),
+                          }
+                        : b,
+                    ),
+                    updatedAt: now,
+                  };
+                });
+                trainingConfigDirty = true;
+              }
             }
             break;
           case 'swap_exercise_permanent':
@@ -2027,6 +2213,14 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
             scheduleDirty = true;
             break;
         }
+      }
+
+      if (
+        trainingConfigDirty &&
+        nextActiveIds.length !== trainingConfig.activeExerciseIds.length &&
+        !snapshot.previousActiveExerciseIds
+      ) {
+        snapshot.previousActiveExerciseIds = [...trainingConfig.activeExerciseIds];
       }
 
       if (scheduleDirty) {
@@ -2138,6 +2332,16 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       if (newPrs.length > 0) {
         setPersonalRecords((prev) => sortDescByIso([...newPrs, ...prev], (r) => r.achievedAt));
       }
+      if (trainingConfigDirty) {
+        await persistTrainingConfig({
+          ...trainingConfig,
+          ownerId: uid,
+          activeExerciseIds: nextActiveIds,
+          templates: nextTemplates,
+          cycle: nextCycle,
+          updatedAt: now,
+        });
+      }
       showNotice('Ajustements appliqués — annulation disponible à tout moment.');
       return true;
     },
@@ -2147,9 +2351,12 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       ensureSignedIn,
       equipmentProfiles,
       goals,
+      persistTrainingConfig,
       preferences,
       profile,
       showNotice,
+      trainingConfig,
+      trainingCycle,
       weeklySchedule,
     ],
   );
@@ -2244,50 +2451,31 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         const removedSet = new Set(snapshot.addedPersonalRecordIds);
         setPersonalRecords((prev) => prev.filter((pr) => !removedSet.has(pr.id)));
       }
+      if (
+        snapshot.previousCycle ||
+        snapshot.previousActiveExerciseIds ||
+        (snapshot.previousModifiedTemplates && snapshot.previousModifiedTemplates.length > 0)
+      ) {
+        const restoreMap = new Map(
+          (snapshot.previousModifiedTemplates ?? []).map((t) => [t.id, t]),
+        );
+        await persistTrainingConfig({
+          ...trainingConfig,
+          ownerId: uid,
+          activeExerciseIds:
+            snapshot.previousActiveExerciseIds ?? trainingConfig.activeExerciseIds,
+          templates:
+            restoreMap.size > 0
+              ? trainingConfig.templates.map((t) => restoreMap.get(t.id) ?? t)
+              : trainingConfig.templates,
+          ...(snapshot.previousCycle ? { cycle: snapshot.previousCycle } : {}),
+          updatedAt: now,
+        });
+      }
       showNotice('Modifications annulées — état précédent restauré.');
       return true;
     },
-    [aiHistory, ensureSignedIn, preferences, showNotice],
-  );
-
-  const persistTrainingConfig = useCallback(
-    async (nextConfig: TrainingManagerConfig, noticeMessage: string): Promise<boolean> => {
-      setTrainingConfig(nextConfig);
-      const activeUser = userRef.current;
-      if (!activeUser) {
-        showNotice(`${noticeMessage} (local — connecte-toi pour synchroniser).`);
-        return true;
-      }
-      try {
-        const token = await activeUser.getIdToken();
-        const response = await fetch('/api/account/training-config', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            ...nextConfig,
-            ownerId: activeUser.uid,
-            updatedAt: new Date().toISOString(),
-          }),
-        });
-        if (!response.ok) {
-          showNotice('Impossible de sauvegarder cette configuration pour le moment.');
-          return false;
-        }
-        const payload = (await response.json()) as { config?: TrainingManagerConfig };
-        if (payload.config) {
-          setTrainingConfig(payload.config);
-        }
-        showNotice(noticeMessage);
-        return true;
-      } catch {
-        showNotice('Modification appliquée localement (synchronisation au retour réseau).');
-        return true;
-      }
-    },
-    [showNotice],
+    [aiHistory, ensureSignedIn, persistTrainingConfig, preferences, showNotice, trainingConfig],
   );
 
   const toggleActiveExercise = useCallback(
@@ -2321,7 +2509,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       const exists = trainingConfig.templates.some((t) => t.id === template.id);
       const nextTemplates = exists
         ? trainingConfig.templates.map((t) => (t.id === template.id ? template : t))
-        : [...trainingConfig.templates, template].slice(0, 20);
+        : [...trainingConfig.templates, template].slice(0, 30);
       const nextConfig: TrainingManagerConfig = {
         ...trainingConfig,
         templates: nextTemplates,
@@ -2339,9 +2527,21 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         showNotice('Les séances par défaut ne peuvent pas être supprimées.');
         return false;
       }
+      const cleanedCycle: TrainingCycle | undefined = trainingConfig.cycle
+        ? {
+            ...trainingConfig.cycle,
+            slots: trainingConfig.cycle.slots.map((slot) =>
+              slot.kind === 'template' && slot.templateId === templateId
+                ? { id: slot.id, kind: 'rest' }
+                : slot,
+            ),
+            updatedAt: new Date().toISOString(),
+          }
+        : undefined;
       const nextConfig: TrainingManagerConfig = {
         ...trainingConfig,
         templates: trainingConfig.templates.filter((t) => t.id !== templateId),
+        ...(cleanedCycle ? { cycle: cleanedCycle } : {}),
         updatedAt: new Date().toISOString(),
       };
       return persistTrainingConfig(nextConfig, 'Séance personnalisée supprimée.');
@@ -2354,9 +2554,106 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     const defaults = createDefaultTrainingManagerConfig(uid);
     return persistTrainingConfig(
       defaults,
-      'Séances types et pool focus (32 exercices) restaurés.',
+      'Séances types, cycle et pool focus (32 exercices) restaurés.',
     );
   }, [persistTrainingConfig]);
+
+  const updateTrainingCycle = useCallback(
+    async (nextCycle: TrainingCycle, notice?: string): Promise<boolean> => {
+      const nextConfig: TrainingManagerConfig = {
+        ...trainingConfig,
+        cycle: { ...nextCycle, updatedAt: new Date().toISOString() },
+        updatedAt: new Date().toISOString(),
+      };
+      return persistTrainingConfig(nextConfig, notice ?? 'Cycle mis à jour.');
+    },
+    [persistTrainingConfig, trainingConfig],
+  );
+
+  const setCycleAdaptationMode = useCallback(
+    async (mode: CycleAdaptationMode): Promise<boolean> => {
+      const nextCycle: TrainingCycle = {
+        ...trainingCycle,
+        adaptationMode: mode,
+        updatedAt: new Date().toISOString(),
+      };
+      return updateTrainingCycle(
+        nextCycle,
+        mode === 'auto'
+          ? 'Mode auto-adaptatif activé (progression & récupération).'
+          : 'Mode manuel activé (paramètres exacts de tes séances types).',
+      );
+    },
+    [trainingCycle, updateTrainingCycle],
+  );
+
+  const assignTemplateToCycleDay = useCallback(
+    async (dayIndex: number, slotPatch: Partial<CycleSlot>): Promise<boolean> => {
+      const nextCycle = updateCycleSlot(trainingCycle, dayIndex, slotPatch);
+      return updateTrainingCycle(nextCycle, `Jour ${dayIndex + 1} mis à jour dans le cycle.`);
+    },
+    [trainingCycle, updateTrainingCycle],
+  );
+
+  const appendTemplateToCycle = useCallback(
+    async (templateId: string): Promise<boolean> => {
+      if (trainingCycle.slots.length >= 28) {
+        showNotice('Le cycle est limité à 28 jours maximum.');
+        return false;
+      }
+      const nextCycle = addCycleSlot(trainingCycle, { kind: 'template', templateId });
+      return updateTrainingCycle(
+        nextCycle,
+        `Séance ajoutée en Jour ${nextCycle.slots.length} du cycle.`,
+      );
+    },
+    [showNotice, trainingCycle, updateTrainingCycle],
+  );
+
+  const swapCycleDays = useCallback(
+    async (idxA: number, idxB: number): Promise<boolean> => {
+      const nextCycle = swapCycleSlots(trainingCycle, idxA, idxB);
+      return updateTrainingCycle(nextCycle, 'Jours du cycle permutés.');
+    },
+    [trainingCycle, updateTrainingCycle],
+  );
+
+  const resizeCycle = useCallback(
+    async (newLengthDays: number): Promise<boolean> => {
+      const nextCycle = resizeTrainingCycle(trainingCycle, newLengthDays);
+      return updateTrainingCycle(nextCycle, `Cycle ajusté à ${nextCycle.lengthDays} jours.`);
+    },
+    [trainingCycle, updateTrainingCycle],
+  );
+
+  const removeCycleDay = useCallback(
+    async (dayIndex: number): Promise<boolean> => {
+      if (trainingCycle.slots.length <= 3) {
+        showNotice('Un cycle doit contenir au moins 3 jours.');
+        return false;
+      }
+      const nextCycle = removeCycleSlot(trainingCycle, dayIndex);
+      return updateTrainingCycle(nextCycle, `Cycle réduit à ${nextCycle.lengthDays} jours.`);
+    },
+    [showNotice, trainingCycle, updateTrainingCycle],
+  );
+
+  const setCycleTodayIndex = useCallback(
+    async (dayIndex: number): Promise<boolean> => {
+      const nextCycle = setTodayCycleDay(trainingCycle, dayIndex, getTodayIsoDate());
+      return updateTrainingCycle(nextCycle, `Aujourd’hui aligné sur le Jour ${dayIndex + 1}.`);
+    },
+    [trainingCycle, updateTrainingCycle],
+  );
+
+  const optimizeCycle = useCallback(async (): Promise<boolean> => {
+    const nextCycle = optimizeTrainingCycle(
+      trainingCycle,
+      trainingConfig.templates,
+      climbingLogs,
+    );
+    return updateTrainingCycle(nextCycle, 'Cycle optimisé pour espacer Push / Pull / Escalade.');
+  }, [climbingLogs, trainingConfig.templates, trainingCycle, updateTrainingCycle]);
 
   const value: TrainingContextValue = {
     user,
@@ -2387,6 +2684,8 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
 
     todaySession,
     todayPlannedType,
+    trainingCycle,
+    todayCycleInfo,
     activeCheckin,
     deloadStatus,
     tendonSummary,
@@ -2403,6 +2702,16 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     saveWorkoutTemplate,
     deleteWorkoutTemplate,
     resetTrainingManagerDefaults,
+
+    updateTrainingCycle,
+    setCycleAdaptationMode,
+    assignTemplateToCycleDay,
+    appendTemplateToCycle,
+    swapCycleDays,
+    resizeCycle,
+    removeCycleDay,
+    setCycleTodayIndex,
+    optimizeCycle,
 
     updateProfile,
     switchBlock,

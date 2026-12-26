@@ -1,3 +1,4 @@
+import { createDefaultTrainingCycle } from './cycle.js';
 import type {
   TrainingManagerConfig,
   WorkoutTemplate,
@@ -640,6 +641,7 @@ export function createDefaultTrainingManagerConfig(
     ownerId,
     activeExerciseIds: [...DEFAULT_ACTIVE_EXERCISE_IDS],
     templates: createDefaultWorkoutTemplates(nowIso),
+    cycle: createDefaultTrainingCycle(nowIso),
     updatedAt: nowIso,
   };
 }

@@ -4,9 +4,11 @@ import {
   DEFAULT_ACTIVE_EXERCISE_IDS,
   ExerciseSchema,
   STANDARD_PLATES_KG,
+  TrainingCycleSchema,
   WeeklyScheduleSchema,
   WorkoutSessionSchema,
   WorkoutTemplateSchema,
+  addCycleSlot,
   appendAbsFinisherToSession,
   applyExpressModeToSession,
   applyFeedbackModifier,
@@ -23,6 +25,7 @@ import {
   createDefaultEquipmentProfiles,
   createDefaultPersonalRecords,
   createDefaultTendonCheckins,
+  createDefaultTrainingCycle,
   createDefaultTrainingManagerConfig,
   createDefaultWeeklySchedule,
   createDefaultWorkoutTemplates,
@@ -34,15 +37,24 @@ import {
   generateWorkoutSession,
   getAlternativeExercises,
   getBestPersonalRecords,
+  getCycleDayIndexForDate,
   getPersonalRecordHistory,
   getProgrammingPhase,
   getSessionTitle,
   isExerciseCompatibleWithEquipment,
+  optimizeTrainingCycle,
+  removeCycleSlot,
   replanWeekAfterDayOverride,
+  resizeTrainingCycle,
   resolveExerciseForEquipment,
   resolveTemplateForSessionType,
+  resolveTodayFromCycle,
   roundToIncrement,
+  setTodayCycleDay,
+  swapCycleSlots,
   swapScheduleDays,
+  updateCycleSlot,
+  validateTrainingCycle,
   validateWeeklySchedule,
 } from '../../src/domain/index.js';
 import type {
@@ -1804,4 +1816,259 @@ describe('clean defaults, day deduplication, PR separation, phases & standardize
     ).toBe('diamond-planche-lean-pushup');
   });
 });
+
+describe('flexible N-day training cycle & auto/manual adaptation', () => {
+  it('creates a valid default 7-day cycle with zero warnings and migrates an existing WeeklySchedule', () => {
+    const templates = createDefaultWorkoutTemplates(NOW_ISO);
+    const defaultCycle = createDefaultTrainingCycle(NOW_ISO, '2026-12-21');
+    expect(TrainingCycleSchema.parse(defaultCycle)).toBeTruthy();
+    expect(defaultCycle.slots).toHaveLength(7);
+    expect(defaultCycle.lengthDays).toBe(7);
+    expect(validateTrainingCycle(defaultCycle, templates, [])).toEqual([]);
+
+    const weekly = createDefaultWeeklySchedule('preview-athlete');
+    weekly.days[3] = {
+      ...weekly.days[3],
+      sessionType: 'rest',
+      unavailable: true,
+    };
+    const migrated = createDefaultTrainingCycle(NOW_ISO, '2026-12-21', weekly);
+    expect(TrainingCycleSchema.parse(migrated)).toBeTruthy();
+    expect(migrated.slots[1].kind).toBe('climbing');
+    expect(migrated.slots[5].kind).toBe('climbing');
+    expect(migrated.slots[3].kind).toBe('rest');
+    expect(migrated.slots[3].unavailable).toBe(true);
+  });
+
+  it('resizes cycles within 3..28 days and supports add/remove/swap/update slot operations', () => {
+    const base = createDefaultTrainingCycle(NOW_ISO, '2026-12-21');
+    const c10 = resizeTrainingCycle(base, 10, NOW_ISO);
+    expect(c10.slots).toHaveLength(10);
+    expect(c10.lengthDays).toBe(10);
+    expect(TrainingCycleSchema.parse(c10)).toBeTruthy();
+
+    const c14 = resizeTrainingCycle(c10, 14, NOW_ISO);
+    expect(c14.slots).toHaveLength(14);
+    const c5 = resizeTrainingCycle(c14, 5, NOW_ISO);
+    expect(c5.slots).toHaveLength(5);
+
+    expect(resizeTrainingCycle(c5, 1, NOW_ISO).slots).toHaveLength(3);
+    expect(resizeTrainingCycle(c5, 40, NOW_ISO).slots).toHaveLength(28);
+
+    const maxCycle = resizeTrainingCycle(base, 28, NOW_ISO);
+    expect(addCycleSlot(maxCycle, { kind: 'rest' }, NOW_ISO).slots).toHaveLength(28);
+
+    const minCycle = resizeTrainingCycle(base, 3, NOW_ISO);
+    expect(removeCycleSlot(minCycle, 0, NOW_ISO).slots).toHaveLength(3);
+
+    const added = addCycleSlot(c5, { kind: 'template', templateId: 'tpl-abs-circuit' }, NOW_ISO);
+    expect(added.slots).toHaveLength(6);
+    expect(added.slots[5].templateId).toBe('tpl-abs-circuit');
+
+    const removed = removeCycleSlot(added, 5, NOW_ISO);
+    expect(removed.slots).toHaveLength(5);
+
+    const swapped = swapCycleSlots(base, 0, 2, NOW_ISO);
+    expect(swapped.slots[0].kind).toBe(base.slots[2].kind);
+    expect(swapped.slots[2].templateId).toBe('tpl-push-1');
+
+    const updated = updateCycleSlot(
+      base,
+      2,
+      { kind: 'template', templateId: 'tpl-bonus-fl', unavailable: false },
+      NOW_ISO,
+    );
+    expect(updated.slots[2].kind).toBe('template');
+    expect(updated.slots[2].templateId).toBe('tpl-bonus-fl');
+    expect(updated.slots[2].unavailable).toBeUndefined();
+  });
+
+  it('wraps date indices modulo cycle length and anchors today cleanly via setTodayCycleDay', () => {
+    const c10 = resizeTrainingCycle(createDefaultTrainingCycle(NOW_ISO, '2026-12-01'), 10, NOW_ISO);
+    expect(getCycleDayIndexForDate(c10, '2026-12-01')).toBe(0);
+    expect(getCycleDayIndexForDate(c10, '2026-12-10')).toBe(9);
+    expect(getCycleDayIndexForDate(c10, '2026-12-11')).toBe(0);
+    expect(getCycleDayIndexForDate(c10, '2026-11-30')).toBe(9);
+
+    const anchored = setTodayCycleDay(c10, 6, '2026-12-26', NOW_ISO);
+    expect(getCycleDayIndexForDate(anchored, '2026-12-26')).toBe(6);
+  });
+
+  it('detects Push-Push, cyclic wrap Pull-after-climbing, and low-rest warnings', () => {
+    const templates = createDefaultWorkoutTemplates(NOW_ISO);
+    const badCycle = {
+      name: 'Cycle test',
+      lengthDays: 5,
+      startDate: '2026-12-21',
+      adaptationMode: 'auto' as const,
+      updatedAt: NOW_ISO,
+      slots: [
+        { id: 'd1', kind: 'template' as const, templateId: 'tpl-pull-force' },
+        { id: 'd2', kind: 'template' as const, templateId: 'tpl-push-1' },
+        { id: 'd3', kind: 'template' as const, templateId: 'tpl-push-2-sp' },
+        { id: 'd4', kind: 'template' as const, templateId: 'tpl-bonus-fl' },
+        { id: 'd5', kind: 'climbing' as const },
+      ],
+    };
+    const warnings = validateTrainingCycle(badCycle, templates, []);
+    expect(warnings.some((w) => /Push lourdes consécutives/i.test(w))).toBe(true);
+    expect(warnings.some((w) => /Pull lourd/i.test(w))).toBe(true);
+    expect(warnings.some((w) => /Peu de repos complet/i.test(w))).toBe(true);
+  });
+
+  it('optimizes 7-day and 10-day cycles keeping fixed climbing/unavailable days while resolving conflicts', () => {
+    const templates = createDefaultWorkoutTemplates(NOW_ISO);
+
+    const bad7 = {
+      name: 'Cycle 7 jours',
+      lengthDays: 7,
+      startDate: '2026-12-21',
+      adaptationMode: 'auto' as const,
+      updatedAt: NOW_ISO,
+      slots: [
+        { id: 'd1', kind: 'template' as const, templateId: 'tpl-push-1' },
+        { id: 'd2', kind: 'template' as const, templateId: 'tpl-push-2-sp' },
+        { id: 'd3', kind: 'climbing' as const },
+        { id: 'd4', kind: 'template' as const, templateId: 'tpl-pull-force' },
+        { id: 'd5', kind: 'rest' as const, unavailable: true },
+        { id: 'd6', kind: 'climbing' as const },
+        { id: 'd7', kind: 'rest' as const },
+      ],
+    };
+    const opt7 = optimizeTrainingCycle(bad7, templates, [], NOW_ISO);
+    expect(opt7.slots[2].kind).toBe('climbing');
+    expect(opt7.slots[5].kind).toBe('climbing');
+    expect(opt7.slots[4].unavailable).toBe(true);
+    expect(validateTrainingCycle(opt7, templates, [])).toEqual([]);
+
+    const bad10 = {
+      name: 'Cycle 10 jours',
+      lengthDays: 10,
+      startDate: '2026-12-21',
+      adaptationMode: 'auto' as const,
+      updatedAt: NOW_ISO,
+      slots: [
+        { id: 'd1', kind: 'template' as const, templateId: 'tpl-push-1' },
+        { id: 'd2', kind: 'template' as const, templateId: 'tpl-push-2-sp' },
+        { id: 'd3', kind: 'climbing' as const },
+        { id: 'd4', kind: 'template' as const, templateId: 'tpl-pull-force' },
+        { id: 'd5', kind: 'rest' as const },
+        { id: 'd6', kind: 'rest' as const, unavailable: true },
+        { id: 'd7', kind: 'template' as const, templateId: 'tpl-bonus-fl' },
+        { id: 'd8', kind: 'climbing' as const },
+        { id: 'd9', kind: 'rest' as const },
+        { id: 'd10', kind: 'rest' as const },
+      ],
+    };
+    const opt10 = optimizeTrainingCycle(bad10, templates, [], NOW_ISO);
+    expect(opt10.slots[2].kind).toBe('climbing');
+    expect(opt10.slots[7].kind).toBe('climbing');
+    expect(opt10.slots[5].unavailable).toBe(true);
+    expect(validateTrainingCycle(opt10, templates, [])).toEqual([]);
+  });
+
+  it('resolves template, climbing, rest, and unavailable slots from resolveTodayFromCycle', () => {
+    const templates = createDefaultWorkoutTemplates(NOW_ISO);
+    const cycle = {
+      name: 'Cycle 4 jours',
+      lengthDays: 4,
+      startDate: '2026-12-20',
+      adaptationMode: 'manual' as const,
+      updatedAt: NOW_ISO,
+      slots: [
+        { id: 'd1', kind: 'template' as const, templateId: 'tpl-push-1' },
+        { id: 'd2', kind: 'climbing' as const },
+        { id: 'd3', kind: 'rest' as const },
+        { id: 'd4', kind: 'rest' as const, unavailable: true },
+      ],
+    };
+
+    const day0 = resolveTodayFromCycle(cycle, templates, '2026-12-20');
+    expect(day0.dayIndex).toBe(0);
+    expect(day0.template?.id).toBe('tpl-push-1');
+    expect(day0.sessionType).toBe('push_1_planche_hspu');
+
+    const day1 = resolveTodayFromCycle(cycle, templates, '2026-12-21');
+    expect(day1.sessionType).toBe('climbing');
+    expect(day1.template).toBeUndefined();
+
+    const day2 = resolveTodayFromCycle(cycle, templates, '2026-12-22');
+    expect(day2.sessionType).toBe('rest');
+    expect(day2.label).toBe('Repos');
+
+    const day3 = resolveTodayFromCycle(cycle, templates, '2026-12-23');
+    expect(day3.sessionType).toBe('rest');
+    expect(day3.label).toBe('Indisponible');
+  });
+
+  it('preserves exact template sets, reps, load, and rest when autoAdapt is false despite deload', () => {
+    const deloadProfile = {
+      ...createDefaultAthleteProfile(),
+      deloadActive: true,
+    };
+    const customTemplate = {
+      id: 'tpl-manual-weighted',
+      name: 'Tractions Lestées Exact',
+      shortName: 'Pull Exact',
+      category: 'main' as const,
+      baseSessionType: 'pull_force_mu' as const,
+      description: 'Test mode manuel vs auto',
+      durationMin: 45,
+      isDefault: false,
+      updatedAt: NOW_ISO,
+      blocks: [
+        {
+          exerciseId: 'weighted-pullup',
+          section: 'main' as const,
+          sets: 4,
+          repsOrSec: 4,
+          restSec: 210,
+          targetLoadKg: 42.5,
+        },
+      ],
+    };
+    expect(WorkoutTemplateSchema.parse(customTemplate)).toBeTruthy();
+
+    const manualSession = generateWorkoutSession({
+      id: 'sess-manual',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-26',
+      sessionType: 'pull_force_mu',
+      profile: deloadProfile,
+      equipmentProfile: getPreset('street_gym'),
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+      template: customTemplate,
+      autoAdapt: false,
+    });
+    const manualWorking = manualSession.exercises[0].sets.filter((s) => !s.isWarmup);
+    expect(manualWorking).toHaveLength(4);
+    expect(manualWorking.every((s) => s.targetLoadKg === 42.5)).toBe(true);
+    expect(manualWorking.every((s) => s.targetRepsOrSec === 4)).toBe(true);
+    expect(manualWorking.every((s) => s.restSec === 210)).toBe(true);
+
+    const autoSession = generateWorkoutSession({
+      id: 'sess-auto',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-26',
+      sessionType: 'pull_force_mu',
+      profile: deloadProfile,
+      equipmentProfile: getPreset('street_gym'),
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+      template: customTemplate,
+      autoAdapt: true,
+    });
+    const autoWorking = autoSession.exercises[0].sets.filter((s) => !s.isWarmup);
+    expect(autoWorking.length).toBeLessThan(4);
+    expect(autoWorking[0].targetLoadKg).toBeLessThan(42.5);
+  });
+});
+
 

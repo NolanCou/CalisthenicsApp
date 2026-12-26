@@ -1,8 +1,6 @@
-import { ArrowLeft, CheckCircle2, Clock, Minus, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock } from 'lucide-react';
 import type {
   Exercise,
-  ExercisePreference,
-  ExercisePreferenceStatus,
   SessionFeedback,
   WorkoutSession,
 } from '../../domain/schemas.js';
@@ -12,7 +10,6 @@ import { FEEDBACK_LABELS } from '../ui/domain-labels.ts';
 interface WorkoutSummaryViewProps {
   session: WorkoutSession;
   catalogMap: Map<string, Exercise>;
-  preferences: ExercisePreference[];
   elapsedSeconds: number;
   durationMin: number;
   onDurationChange: (min: number) => void;
@@ -20,7 +17,6 @@ interface WorkoutSummaryViewProps {
   onFeedbackChange: (fb: SessionFeedback) => void;
   notes: string;
   onNotesChange: (notes: string) => void;
-  onRateExercise: (exerciseId: string, status: ExercisePreferenceStatus) => Promise<void> | void;
   onBackToActive: () => void;
   onSaveComplete: () => Promise<void>;
   saving: boolean;
@@ -31,7 +27,6 @@ const DURATION_PRESETS = [35, 50, 75, 90] as const;
 export function WorkoutSummaryView({
   session,
   catalogMap,
-  preferences,
   elapsedSeconds,
   durationMin,
   onDurationChange,
@@ -39,13 +34,10 @@ export function WorkoutSummaryView({
   onFeedbackChange,
   notes,
   onNotesChange,
-  onRateExercise,
   onBackToActive,
   onSaveComplete,
   saving,
 }: WorkoutSummaryViewProps) {
-  const prefMap = new Map(preferences.map((p) => [p.exerciseId, p.status]));
-
   let doneSets = 0;
   let totalSets = 0;
   let cleanSets = 0;
@@ -232,87 +224,6 @@ export function WorkoutSummaryView({
               }}
             />
           </div>
-        </div>
-      </Card>
-
-      {/* Per-exercise rating */}
-      <Card id="summary-exercise-ratings">
-        <h3 className="text-sm font-extrabold" style={{ color: 'var(--ink)' }}>
-          Ton avis sur les exercices
-        </h3>
-        <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-          Épingle ceux que tu kiffes ou exclus ceux qui ne te conviennent pas pour la suite.
-        </p>
-
-        <div className="mt-3 space-y-2">
-          {Array.from(
-            new Map(session.exercises.map((block) => [block.exerciseId, block])).values(),
-          ).map((block) => {
-            const ex = catalogMap.get(block.exerciseId);
-            if (!ex) return null;
-            const currentStatus = prefMap.get(ex.id) ?? 'neutral';
-            return (
-              <div
-                key={ex.id}
-                className="flex items-center justify-between gap-2 rounded-2xl border px-3 py-2"
-                style={{
-                  backgroundColor: 'var(--surface-elevated)',
-                  borderColor: 'var(--border)',
-                }}
-              >
-                <span className="min-w-0 truncate text-xs font-bold" style={{ color: 'var(--ink)' }}>
-                  {ex.shortName}
-                </span>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    id={`rate-ex-pinned-${ex.id}`}
-                    type="button"
-                    aria-label={`Aimer ${ex.shortName}`}
-                    aria-pressed={currentStatus === 'pinned'}
-                    onClick={() => void onRateExercise(ex.id, currentStatus === 'pinned' ? 'neutral' : 'pinned')}
-                    className="flex h-12 w-12 items-center justify-center rounded-xl border transition-colors"
-                    style={{
-                      backgroundColor: currentStatus === 'pinned' ? 'var(--ok-soft)' : 'var(--surface)',
-                      borderColor: currentStatus === 'pinned' ? 'var(--ok)' : 'var(--border)',
-                      color: currentStatus === 'pinned' ? 'var(--ok)' : 'var(--muted)',
-                    }}
-                  >
-                    <ThumbsUp size={16} />
-                  </button>
-                  <button
-                    id={`rate-ex-neutral-${ex.id}`}
-                    type="button"
-                    aria-label={`Neutre ${ex.shortName}`}
-                    aria-pressed={currentStatus === 'neutral'}
-                    onClick={() => void onRateExercise(ex.id, 'neutral')}
-                    className="flex h-12 w-12 items-center justify-center rounded-xl border transition-colors"
-                    style={{
-                      backgroundColor: currentStatus === 'neutral' ? 'var(--surface-muted)' : 'var(--surface)',
-                      borderColor: currentStatus === 'neutral' ? 'var(--border-strong)' : 'var(--border)',
-                      color: currentStatus === 'neutral' ? 'var(--ink)' : 'var(--muted)',
-                    }}
-                  >
-                    <Minus size={16} />
-                  </button>
-                  <button
-                    id={`rate-ex-excluded-${ex.id}`}
-                    type="button"
-                    aria-label={`Éviter ${ex.shortName}`}
-                    aria-pressed={currentStatus === 'excluded'}
-                    onClick={() => void onRateExercise(ex.id, currentStatus === 'excluded' ? 'neutral' : 'excluded')}
-                    className="flex h-12 w-12 items-center justify-center rounded-xl border transition-colors"
-                    style={{
-                      backgroundColor: currentStatus === 'excluded' ? 'var(--danger-soft)' : 'var(--surface)',
-                      borderColor: currentStatus === 'excluded' ? 'var(--danger)' : 'var(--border)',
-                      color: currentStatus === 'excluded' ? 'var(--danger)' : 'var(--muted)',
-                    }}
-                  >
-                    <ThumbsDown size={16} />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
         </div>
       </Card>
 

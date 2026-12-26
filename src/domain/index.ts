@@ -5,6 +5,7 @@ export * from './progression.js';
 export * from './autoregulation.js';
 export * from './substitution.js';
 export * from './scheduler.js';
+export * from './cycle.js';
 export * from './workout-generator.js';
 export * from './templates.js';
 export * from './stats.js';

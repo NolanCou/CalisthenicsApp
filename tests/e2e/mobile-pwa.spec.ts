@@ -40,7 +40,7 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await equipSheet.locator('button[aria-label="Fermer"]').click();
 
     // Switch session in lobby to Push #1 and verify dynamic override / Express toggle
-    await page.locator('#workout-session-choice-push_1_planche_hspu').click();
+    await page.locator('#workout-template-choice-tpl-push-1').click();
     const expressBtn = page.locator('#workout-express-toggle-btn');
     await expect(expressBtn).toBeVisible();
     await expressBtn.click();
@@ -60,9 +60,12 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await expect(sheet.locator('svg[role="img"]')).toBeVisible();
     await expect(sheet.getByText(/Rep Clean/i).first()).toBeVisible();
 
-    // Switch to Vidéos & Options tab inside sheet and confirm demo link + swap + remove
+    // Switch to Vidéos & Options tab inside sheet and confirm demo link + unified focus pool toggle (no Pin/Exclude duplicates)
     await sheet.locator('#exercise-sheet-tab-actions').click();
     await expect(sheet.locator('#exercise-sheet-demo-link')).toBeVisible();
+    await expect(sheet.locator('#exercise-sheet-active-pool-btn')).toBeVisible();
+    await expect(sheet.locator('#exercise-sheet-pin-btn')).toHaveCount(0);
+    await expect(sheet.locator('#exercise-sheet-exclude-btn')).toHaveCount(0);
     await expect(sheet.locator('#exercise-sheet-remove-today-btn')).toBeVisible();
     await sheet.locator('button[aria-label="Fermer"]').click();
 
@@ -81,11 +84,11 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await expect(page.locator('#add-exercise-sheet')).toBeVisible();
     await page.locator('#add-exercise-sheet button[aria-label="Fermer"]').click();
 
-    // Open Summary view & check difficulty + per-exercise ratings
+    // Open Summary view & check difficulty feedback (redundant per-exercise ratings removed)
     await page.locator('#workout-finish-trigger-btn').click();
     await expect(page.locator('#workout-summary-view')).toBeVisible();
     await expect(page.locator('#session-feedback-calibrated')).toBeVisible();
-    await expect(page.locator('#summary-exercise-ratings')).toBeVisible();
+    await expect(page.locator('#summary-exercise-ratings')).toHaveCount(0);
     await expect(page.locator('#session-complete-btn')).toBeVisible();
 
     // Verify no horizontal overflow on iPhone 15 Pro width
@@ -103,14 +106,23 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
       expect(box?.height ?? 0).toBeGreaterThanOrEqual(48);
     }
 
-    // Tab 2: Setup (Semaine, Séances, Forme, Matos)
+    // Tab 2: Setup (Cycle, Séances, Forme, Matos)
     await page.locator('#nav-tab-setup').click();
     await expect(page.locator('h1')).toHaveText(/Setup/i);
     await expect(page.locator('#setup-today-banner')).toBeVisible();
-    await expect(page.locator('#week-planner-card')).toBeVisible();
-    await expect(page.locator('#week-day-drag-0')).toBeVisible();
+    await expect(page.locator('#cycle-planner-card')).toBeVisible();
+    await expect(page.locator('#cycle-day-drag-0')).toBeVisible();
+    await page.locator('#cycle-length-10').click();
+    await expect(page.locator('[data-cycle-day-index]')).toHaveCount(10);
+    await page.locator('#cycle-mode-manual').click();
+    await expect(page.locator('#cycle-mode-manual')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#cycle-mode-auto').click();
+    await expect(page.locator('#cycle-mode-auto')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#cycle-length-7').click();
+    await expect(page.locator('[data-cycle-day-index]')).toHaveCount(7);
     await page.locator('#setup-subtab-templates').click();
     await expect(page.locator('#workout-manager-panel')).toBeVisible();
+    await expect(page.locator('#manager-ask-ai-btn')).toBeVisible();
     await page.locator('#manager-tab-pool').click();
     await expect(page.locator('#manager-pool-search')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
@@ -121,8 +133,9 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
 
-    // Free session picker: Abs 30/10 circuit card visible in Lobby
+    // Free session picker: switch to Toutes scope so Abs 30/10 circuit card is selectable
     await page.locator('#nav-tab-workout').click();
+    await page.locator('#workout-picker-scope-all').click();
     await page.locator('#workout-template-choice-tpl-abs-circuit').click();
     await expect(page.locator('#preview-circuit-circuit-abs-30-10')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
@@ -145,7 +158,7 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
 
-    // Tab 4: Coach IA & Réglages
+    // Tab 4: Coach IA & Réglages (redundant exercise preferences card removed)
     await page.locator('#nav-tab-coach').click();
     await expect(page.locator('h1')).toHaveCount(1);
     await page.locator('button', { hasText: /Vidéo/i }).first().click();
@@ -153,6 +166,7 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await expect(page.locator('#video-open-form-lab-btn')).toBeVisible();
     await page.locator('button', { hasText: /Bilan|Réglages/i }).first().click();
     await expect(page.locator('input[type="password"]')).toBeVisible();
+    await expect(page.locator('#exercise-preferences-card')).toHaveCount(0);
     expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
   });

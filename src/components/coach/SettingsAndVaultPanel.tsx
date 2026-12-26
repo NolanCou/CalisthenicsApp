@@ -1,23 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
-  Ban,
   KeyRound,
   LogIn,
   LogOut,
   Moon,
-  Pin,
   RotateCcw,
-  Search,
   ShieldCheck,
   Sun,
   User,
 } from 'lucide-react';
-import type {
-  AthleteProfile,
-  Exercise,
-  ExercisePreference,
-  ExercisePreferenceStatus,
-} from '../../domain/schemas.js';
+import type { AthleteProfile } from '../../domain/schemas.js';
 import { Badge, Button, Card, SectionHeader } from '../ui/Primitives.tsx';
 
 interface AiKeyStatusInfo {
@@ -27,15 +19,12 @@ interface AiKeyStatusInfo {
 
 interface SettingsAndVaultPanelProps {
   profile: AthleteProfile;
-  catalog: Exercise[];
-  preferences: ExercisePreference[];
   aiKeyStatus: AiKeyStatusInfo;
   theme: 'dark' | 'light';
   isAuthenticated: boolean;
   userEmail?: string | null;
   onSaveAiKey: (apiKey: string) => Promise<{ ok: boolean; error?: string }>;
   onUpdateProfile: (patch: Partial<AthleteProfile>) => Promise<void> | void;
-  onSetPreference: (exerciseId: string, status: ExercisePreferenceStatus) => Promise<void> | void;
   onResetTrainingHistory?: () => Promise<boolean> | Promise<void> | void;
   onToggleTheme: () => void;
   onSignIn: () => Promise<void>;
@@ -44,15 +33,12 @@ interface SettingsAndVaultPanelProps {
 
 export function SettingsAndVaultPanel({
   profile,
-  catalog,
-  preferences,
   aiKeyStatus,
   theme,
   isAuthenticated,
   userEmail,
   onSaveAiKey,
   onUpdateProfile,
-  onSetPreference,
   onResetTrainingHistory,
   onToggleTheme,
   onSignIn,
@@ -68,28 +54,8 @@ export function SettingsAndVaultPanel({
   const [climbingNote, setClimbingNote] = useState(profile.climbingFingerSensitivityNote);
   const [profileSaving, setProfileSaving] = useState(false);
 
-  const [search, setSearch] = useState('');
-  const [prefFilter, setPrefFilter] = useState<'all' | ExercisePreferenceStatus>('all');
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
-
-  const prefMap = useMemo(() => {
-    const map = new Map<string, ExercisePreferenceStatus>();
-    for (const p of preferences) {
-      map.set(p.exerciseId, p.status);
-    }
-    return map;
-  }, [preferences]);
-
-  const filteredCatalog = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return catalog.filter((ex) => {
-      const status = prefMap.get(ex.id) ?? 'neutral';
-      if (prefFilter !== 'all' && status !== prefFilter) return false;
-      if (!q) return true;
-      return ex.name.toLowerCase().includes(q) || ex.shortName.toLowerCase().includes(q);
-    });
-  }, [catalog, prefMap, search, prefFilter]);
 
   async function handleSaveKey() {
     if (!apiKeyInput.trim()) return;
@@ -293,128 +259,6 @@ export function SettingsAndVaultPanel({
             Sauvegardé dans ton compte ({userEmail})
           </p>
         ) : null}
-      </Card>
-
-      <Card id="exercise-preferences-card">
-        <SectionHeader
-          title="Préférences exercices"
-          subtitle="Épingle tes favoris ou exclus les mouvements qui te gênent."
-        />
-
-        <div className="relative mb-2.5">
-          <Search
-            size={16}
-            className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2"
-            style={{ color: 'var(--muted)' }}
-          />
-          <input
-            id="prefs-search-input"
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Rechercher un exercice..."
-            className="min-h-[48px] w-full rounded-xl border pr-3 pl-10 text-sm"
-            style={{
-              backgroundColor: 'var(--surface-muted)',
-              borderColor: 'var(--border)',
-              color: 'var(--ink)',
-            }}
-          />
-        </div>
-
-        <div className="mb-3 grid grid-cols-4 gap-1.5">
-          {(
-            [
-              { value: 'all', label: 'Tous' },
-              { value: 'pinned', label: 'Épinglés' },
-              { value: 'neutral', label: 'Neutres' },
-              { value: 'excluded', label: 'Exclus' },
-            ] as const
-          ).map((tab) => {
-            const active = prefFilter === tab.value;
-            return (
-              <button
-                key={tab.value}
-                id={`prefs-filter-${tab.value}`}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setPrefFilter(tab.value)}
-                className="min-h-[48px] rounded-xl border px-2 text-xs font-bold"
-                style={{
-                  backgroundColor: active ? 'var(--accent)' : 'var(--surface-muted)',
-                  borderColor: active ? 'var(--accent)' : 'var(--border)',
-                  color: active ? 'var(--accent-ink)' : 'var(--muted)',
-                }}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="max-h-[340px] space-y-2 overflow-y-auto pr-0.5 no-scrollbar">
-          {filteredCatalog.slice(0, 25).map((ex) => {
-            const status = prefMap.get(ex.id) ?? 'neutral';
-            return (
-              <div
-                key={ex.id}
-                className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
-                style={{ backgroundColor: 'var(--surface-muted)', borderColor: 'var(--border)' }}
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-bold" style={{ color: 'var(--ink)' }}>
-                    {ex.shortName}
-                  </p>
-                  <p className="truncate text-[10px]" style={{ color: 'var(--muted)' }}>
-                    {ex.name}
-                  </p>
-                </div>
-                <div className="flex shrink-0 gap-1">
-                  <button
-                    id={`pref-pin-${ex.id}`}
-                    type="button"
-                    aria-label={`Épingler ${ex.shortName}`}
-                    aria-pressed={status === 'pinned'}
-                    onClick={() =>
-                      void onSetPreference(ex.id, status === 'pinned' ? 'neutral' : 'pinned')
-                    }
-                    className="flex h-12 w-12 items-center justify-center rounded-xl border"
-                    style={{
-                      backgroundColor: status === 'pinned' ? 'var(--skill-soft)' : 'var(--surface)',
-                      borderColor: status === 'pinned' ? 'var(--skill)' : 'var(--border)',
-                      color: status === 'pinned' ? 'var(--skill)' : 'var(--muted)',
-                    }}
-                  >
-                    <Pin size={15} />
-                  </button>
-                  <button
-                    id={`pref-exclude-${ex.id}`}
-                    type="button"
-                    aria-label={`Exclure ${ex.shortName}`}
-                    aria-pressed={status === 'excluded'}
-                    onClick={() =>
-                      void onSetPreference(ex.id, status === 'excluded' ? 'neutral' : 'excluded')
-                    }
-                    className="flex h-12 w-12 items-center justify-center rounded-xl border"
-                    style={{
-                      backgroundColor:
-                        status === 'excluded' ? 'var(--danger-soft)' : 'var(--surface)',
-                      borderColor: status === 'excluded' ? 'var(--danger)' : 'var(--border)',
-                      color: status === 'excluded' ? 'var(--danger)' : 'var(--muted)',
-                    }}
-                  >
-                    <Ban size={15} />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-          {filteredCatalog.length === 0 ? (
-            <p className="py-4 text-center text-xs" style={{ color: 'var(--muted)' }}>
-              Aucun exercice ne correspond à ce filtre.
-            </p>
-          ) : null}
-        </div>
       </Card>
 
       {onResetTrainingHistory ? (

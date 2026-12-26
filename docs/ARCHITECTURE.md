@@ -24,7 +24,7 @@ Ce document présente l'architecture globale d'**Apex Calisthenics**, les choix 
                 │                                 │
 ┌───────────────▼──────────────────┐   ┌──────────▼───────────────────┐
 │ Moteur métier pur (src/domain/)  │   │ Couche locale & sync         │
-│ 11 modules zéro dépendance       │   │ (src/lib/)                   │
+│ 12 modules zéro dépendance       │   │ (src/lib/)                   │
 │ + catalogue statique (src/data/) │   │ • Firestore persistentCache  │
 │   70 exercices & profils matos   │   │ • Extraction frames <canvas> │
 └──────────────────────────────────┘   │ • Coffre IndexedDB (15 clips)│
@@ -54,12 +54,12 @@ Le client et le serveur sont livrés sur un **service Cloud Run unique** : Expre
 
 ### 3.1. Moteur métier pur & algorithmique d'entraînement (`src/domain/`)
 
-Le cœur fonctionnel repose sur 11 modules déterministes et testables isolément :
+Le cœur fonctionnel repose sur 12 modules déterministes et testables isolément :
 
-- **Planification sous contraintes (`scheduler.ts`)** : répartition automatique de la semaine sur 7 jours en respectant la récupération entre séances lourdes (espacement des gros blocs Push, évitement d'un Pull lourd après une séance de bloc en dévers, jours de repos complets). La fonction `replanWeekAfterDayOverride` recalcule dynamiquement le reste de la semaine lorsqu'une séance est déplacée ou remplacée manuellement.
+- **Cycles flexibles & planification sous contraintes (`cycle.ts`, `scheduler.ts`)** : programmation de cycles rotatifs de **3 à 28 jours** (1 semaine ou plus) avec optimisation automatique respectant la récupération entre séances lourdes (espacement des gros blocs Push, évitement d'un Pull lourd le lendemain d'une séance de bloc, y compris au bouclage du cycle, jours de repos complets). Chaque cycle peut fonctionner en mode **Auto-adaptatif** (progression + fatigue/deload), **Manuel (fixe)** (application stricte des paramètres des séances types) ou être adapté sur demande via le **Coach IA**.
 - **Double progression & calculs de charge (`progression.ts`, `calculators.ts`)** : progression calibrée sur des paliers réels de `2,5 kg` (pas de micro-disques). La montée de charge exige une validation stricte `Rep Clean` sur toutes les séries avec `RPE ≤ 8,5`. En cas de plateau, un palier intermédiaire tempo/pause est introduit automatiquement. Le module de calcul gère également les gammes d'échauffement progressives, la décomposition visuelle des disques, l'estimation d'e1RM strict et la force relative (`% PDC`).
 - **Autorégulation & prévention tendineuse (`autoregulation.ts`)** : croisement du check-in pré-séance (énergie + 4 zones articulaires) et du dernier retour d'escalade pour ajuster la séance (*Full Send / Standard / Protection*). Un suivi visuel sur 4 semaines (*Tendon Traffic Light*) signale toute zone sollicitée de façon prolongée et pilote les semaines de décharge (*deload*).
-- **Templates, circuits & *Focus Pool* (`templates.ts`, `substitution.ts`, `workout-generator.ts`)** : génération des séances à partir de modèles configurables (blocs classiques, circuits par tours, intervalles `30s / 10s`) avec adaptation automatique selon le profil matériel actif (dont *Mode Vacances*) et priorité aux exercices du *Focus Pool* (32 exercices actifs sur 70 par défaut) afin de concentrer la progression sur un noyau maîtrisé.
+- **Templates, circuits & *Focus Pool* unifié (`templates.ts`, `substitution.ts`, `workout-generator.ts`)** : génération des séances à partir de modèles configurables jusqu'à 30 entrées (blocs classiques, lest cible, circuits par tours, intervalles `30s / 10s`) avec adaptation automatique selon le profil matériel actif (dont *Mode Vacances*) et source de vérité unique sur les exercices actifs (*Focus Pool* : 32 exercices actifs sur 70 par défaut) afin de concentrer la progression sur un noyau maîtrisé.
 
 ### 3.2. Typage strict & contrats partagés (`src/domain/schemas.ts`)
 
@@ -73,7 +73,7 @@ Analyser directement des vidéos `.MOV` iPhone côté serveur pose des contraint
 1. **Extraction locale adaptative** (`src/lib/video-keyframes.ts` & `computeAdaptiveVideoFramePlan`) : le navigateur lit la durée du clip et extrait automatiquement entre **10 et 36 images clés JPEG** (résolution et compression adaptées) via `<canvas>`, sans envoyer la vidéo brute vers le serveur.
 2. **Coffre vidéo local** (`src/lib/form-video-vault.ts`) : les 15 clips les plus récents sont conservés localement dans **IndexedDB** (blob, miniatures, score et verdict) pour alimenter un comparateur visuel côte à côte au ralenti (`0,25×`, `0,5×`, `1×`) utilisable même hors réseau.
 3. **Résilience serveur** (`server/ai-coach.ts`) : routage automatique entre clé AI Studio et Vertex AI Express (`AQ.*`), priorité aux modèles vision rapides, timeout borné par tentative (`28 s`), repli multi-modèles en cas d'erreur transitoire (`500/502/504`, timeout ou erreur réseau) et normalisation tolérante des réponses JSON avant validation Zod stricte. Le juge technique s'appuie sur la checklist de l'exercice et référence les timestamps précis des images analysées.
-4. **Validation *Human-in-the-Loop*** : toute proposition d'adaptation issue du coach conversationnel ou du bilan de cycle est restituée sous forme de **diff structuré** soumis à validation explicite (`Appliquer / Annuler`).
+4. **Validation *Human-in-the-Loop*** : toute proposition d'adaptation issue du coach conversationnel ou du bilan de cycle (incluant cycle, mode auto/manuel, blocs de séances et *Focus Pool*) est restituée sous forme de **diff structuré** soumis à validation explicite (`Appliquer / Annuler`).
 
 ### 3.4. Persistance hybride, mode hors-ligne & sécurité
 
@@ -96,8 +96,8 @@ La fiabilité du dépôt repose sur une pyramide de vérifications exécutées l
 | Niveau | Outil | Périmètre |
 | --- | --- | --- |
 | Analyse statique | `tsc` (client + serveur) & ESLint | Typage strict, zéro `any`, audit des règles `firebase/firestore.rules` |
-| Tests unitaires | Vitest | **67 tests** couvrant le moteur métier pur (`src/domain/`) et le juge vidéo (`ai-judge.test.ts`) |
-| Tests E2E mobile | Playwright (`393×852`) | **4 scénarios** en viewport iPhone 15 Pro (navigation, gestionnaire, circuits, zéro overflow) |
+| Tests unitaires | Vitest | **74 tests** couvrant le moteur métier pur (`src/domain/`) et le juge vidéo (`ai-judge.test.ts`) |
+| Tests E2E mobile | Playwright (`393×852`) | **4 scénarios** en viewport iPhone 15 Pro (navigation, cycles, gestionnaire, circuits, zéro overflow) |
 | Build & runtime | Vite + `tsc` serveur | Compilation `dist/` + `dist-server/` exécutée sur Node.js 22 (Cloud Run) |
 
 ---
@@ -106,7 +106,7 @@ La fiabilité du dépôt repose sur une pyramide de vérifications exécutées l
 
 | Dossier | Rôle |
 | --- | --- |
-| `src/domain/` | Moteur métier pur (schémas Zod, calculateurs, progression, autorégulation, planning, templates, stats) |
+| `src/domain/` | Moteur métier pur (schémas Zod, calculateurs, progression, autorégulation, cycles, templates, stats) |
 | `src/data/` | Catalogue des 70 exercices standardisés (critères *Rep Clean*, démos, alternatives) et profils matériel |
 | `src/lib/` | SDK Firebase, store React synchronisé, export/import JSON, audio/Wake Lock, frames & coffre vidéo local |
 | `src/components/` | Composants modulaires regroupés par domaine (`workout`, `planning`, `analytics`, `coach`, `ui`) |

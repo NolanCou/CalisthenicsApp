@@ -31,8 +31,6 @@ import {
   generateWorkoutSession,
   getProgrammingPhase,
   getSessionTitle,
-  resolveTemplateForSessionType,
-  type ScheduleReplanChange,
   type TrainableSessionType,
 } from '../domain/index.js';
 import type {
@@ -50,7 +48,6 @@ import {
   BLOCK_LABELS,
   READINESS_LABELS,
   SECTION_LABELS,
-  SESSION_TYPE_LABELS,
   formatWeightKg,
 } from '../components/ui/domain-labels.ts';
 import { CheckInCard } from '../components/workout/CheckInCard.tsx';
@@ -75,13 +72,6 @@ interface WorkoutPageProps {
   onNavigateWorkoutManager?: () => void;
   onNavigateProgress: () => void;
 }
-
-const SESSION_CHOICES: Array<{ type: TrainableSessionType; short: string }> = [
-  { type: 'pull_force_mu', short: 'Pull & MU' },
-  { type: 'push_1_planche_hspu', short: 'Push #1' },
-  { type: 'push_2_planche_dips', short: 'Push #2' },
-  { type: 'bonus_6', short: 'Bonus #6' },
-];
 
 const ADD_EXERCISE_FILTERS: Array<{ value: AddExerciseFilter; label: string }> = [
   { value: 'all', label: 'Tous' },
@@ -141,11 +131,6 @@ function matchesAddFilter(exercise: Exercise, filter: AddExerciseFilter): boolea
   );
 }
 
-function getTodayDayIndex(): number {
-  const jsDay = new Date().getDay();
-  return jsDay === 0 ? 6 : jsDay - 1;
-}
-
 export function WorkoutPage({
   preselectedTemplateId,
   onConsumePreselectedTemplate,
@@ -161,27 +146,28 @@ export function WorkoutPage({
     catalog,
     activeExerciseIds,
     workoutTemplates,
+    trainingCycle,
+    todayCycleInfo,
     preferences,
     climbingLogs,
     tendonCheckins,
     workoutSessions,
     todaySession,
-    todayPlannedType,
     activeCheckin,
     deloadStatus,
     theme,
     toggleTheme,
     switchEquipmentProfile,
     submitCheckin,
-    setExercisePreference,
+    toggleActiveExercise,
     swapExerciseForToday,
-    overrideDayAndReplan,
+    assignTemplateToCycleDay,
     completeWorkoutSession,
   } = useTraining();
 
   const [phase, setPhase] = useState<WorkoutPhase>('lobby');
-  const [selectedSessionType, setSelectedSessionType] = useState<TrainableSessionType | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+  const [pickerScope, setPickerScope] = useState<'cycle' | 'all'>('all');
   const [absFinisherMode, setAbsFinisherMode] = useState<AbsFinisherMode>('none');
   const [draftSession, setDraftSession] = useState<WorkoutSession | null>(todaySession);
   const [expressMode, setExpressMode] = useState(false);
@@ -219,7 +205,7 @@ export function WorkoutPage({
     targetSec: number;
   } | null>(null);
 
-  const [replanChanges, setReplanChanges] = useState<ScheduleReplanChange[] | null>(null);
+  const [cycleReplacedToday, setCycleReplacedToday] = useState(false);
   const [durationMin, setDurationMin] = useState<number>(60);
   const [feedback, setFeedback] = useState<SessionFeedback>('calibrated');
   const [sessionNotes, setSessionNotes] = useState('');
@@ -227,11 +213,28 @@ export function WorkoutPage({
 
   const catalogMap = useMemo(() => new Map(catalog.map((ex) => [ex.id, ex])), [catalog]);
   const activePoolSet = useMemo(() => new Set(activeExerciseIds), [activeExerciseIds]);
-  const prefMap = useMemo(() => new Map(preferences.map((p) => [p.exerciseId, p])), [preferences]);
   const latestClimbingLog = useMemo(() => {
     if (climbingLogs.length === 0) return null;
     return climbingLogs.slice().sort((a, b) => b.loggedAt.localeCompare(a.loggedAt))[0];
   }, [climbingLogs]);
+
+  const cycleTemplateIdSet = useMemo(() => {
+    const ids = new Set<string>();
+    for (const slot of trainingCycle.slots) {
+      if (slot.kind === 'template' && slot.templateId) {
+        ids.add(slot.templateId);
+      }
+    }
+    return ids;
+  }, [trainingCycle.slots]);
+
+  const visiblePickerTemplates = useMemo(() => {
+    const list =
+      pickerScope === 'cycle'
+        ? workoutTemplates.filter((t) => cycleTemplateIdSet.has(t.id))
+        : workoutTemplates;
+    return list.length > 0 ? list : workoutTemplates;
+  }, [pickerScope, workoutTemplates, cycleTemplateIdSet]);
 
   // Accept cross-tab template launch requests (e.g. from Setup Manager or post-climbing abs CTA).
   useEffect(() => {
@@ -239,10 +242,9 @@ export function WorkoutPage({
     const tpl = workoutTemplates.find((t) => t.id === preselectedTemplateId);
     if (tpl) {
       setSelectedTemplateId(tpl.id);
-      setSelectedSessionType(tpl.baseSessionType);
       setAbsFinisherMode('none');
       setExpressMode(false);
-      setReplanChanges(null);
+      setCycleReplacedToday(false);
       setElapsedSeconds(0);
       timerStartRef.current = null;
       setPhase('lobby');
@@ -255,26 +257,9 @@ export function WorkoutPage({
     [selectedTemplateId, workoutTemplates],
   );
 
-  // Free category & custom templates shown in lobby picker strip.
-  const freeCategoryTemplates = useMemo(
-    () =>
-      workoutTemplates.filter(
-        (t) =>
-          t.category === 'abs' ||
-          t.category === 'skill' ||
-          t.category === 'explore' ||
-          t.category === 'custom' ||
-          t.id === 'tpl-weighted-topset',
-      ),
-    [workoutTemplates],
-  );
-
   // Synchronize draft session while in lobby (avoid wiping live sets while training!).
   useEffect(() => {
     if (phase === 'active' || phase === 'summary') return;
-
-    const targetType: TrainableSessionType | null =
-      selectedTemplate?.baseSessionType ?? selectedSessionType ?? todaySession?.sessionType ?? null;
 
     let base: WorkoutSession | null = null;
     if (selectedTemplate) {
@@ -294,16 +279,16 @@ export function WorkoutPage({
         template: selectedTemplate,
         activeExerciseIds,
         absFinisherMode: selectedTemplate.category === 'abs' ? 'none' : absFinisherMode,
+        autoAdapt: trainingCycle.adaptationMode === 'auto',
       });
-    } else if (selectedSessionType === null && absFinisherMode === 'none' && todaySession) {
+    } else if (absFinisherMode === 'none' && todaySession) {
       base = todaySession;
-    } else if (targetType) {
-      const resolvedTpl = resolveTemplateForSessionType(targetType, workoutTemplates);
+    } else if (todayCycleInfo.template) {
       base = generateWorkoutSession({
-        id: `session-${new Date().toISOString().slice(0, 10)}-${targetType}`,
+        id: `session-${new Date().toISOString().slice(0, 10)}-${todayCycleInfo.template.id}`,
         ownerId: profile.ownerId,
         scheduledDate: new Date().toISOString().slice(0, 10),
-        sessionType: targetType,
+        sessionType: todayCycleInfo.template.baseSessionType,
         profile,
         equipmentProfile: activeEquipmentProfile,
         catalog,
@@ -312,9 +297,10 @@ export function WorkoutPage({
         recentCheckins: tendonCheckins,
         recentClimbingLogs: climbingLogs,
         activeCheckin,
-        template: resolvedTpl,
+        template: todayCycleInfo.template,
         activeExerciseIds,
-        absFinisherMode: absFinisherMode,
+        absFinisherMode,
+        autoAdapt: trainingCycle.adaptationMode === 'auto',
       });
     }
 
@@ -332,7 +318,7 @@ export function WorkoutPage({
   }, [
     phase,
     selectedTemplate,
-    selectedSessionType,
+    todayCycleInfo.template,
     todaySession,
     expressMode,
     absFinisherMode,
@@ -340,12 +326,12 @@ export function WorkoutPage({
     activeEquipmentProfile,
     catalog,
     activeExerciseIds,
-    workoutTemplates,
     preferences,
     workoutSessions,
     tendonCheckins,
     climbingLogs,
     activeCheckin,
+    trainingCycle.adaptationMode,
   ]);
 
   // Live elapsed timer during active workout.
@@ -367,12 +353,12 @@ export function WorkoutPage({
     activeEquipmentProfile.presetType === 'vacation_none';
 
   const activeSessionType: TrainableSessionType | null =
-    selectedTemplate?.baseSessionType ?? selectedSessionType ?? todaySession?.sessionType ?? null;
+    selectedTemplate?.baseSessionType ?? todayCycleInfo.template?.baseSessionType ?? todaySession?.sessionType ?? null;
 
   const isOverridingPlanned =
-    !selectedTemplate?.category?.match(/abs|skill|explore|custom/) &&
-    activeSessionType !== null &&
-    activeSessionType !== todayPlannedType;
+    Boolean(selectedTemplate) &&
+    selectedTemplate?.id !== todayCycleInfo.template?.id &&
+    !selectedTemplate?.category?.match(/abs|explore/);
 
   const readinessMeta = activeCheckin
     ? READINESS_LABELS[activeCheckin.computedMode]
@@ -418,9 +404,7 @@ export function WorkoutPage({
 
   function handleStartWorkout(startAtIndex = 0) {
     if (!draftSession) {
-      const fallbackType: TrainableSessionType =
-        selectedSessionType ?? 'pull_force_mu';
-      setSelectedSessionType(fallbackType);
+      setSelectedTemplateId('tpl-pull-force');
       return;
     }
     unlockAudio();
@@ -449,10 +433,14 @@ export function WorkoutPage({
     }
   }
 
-  async function handleAdaptWeek() {
-    if (!activeSessionType) return;
-    const changes = await overrideDayAndReplan(getTodayDayIndex(), activeSessionType);
-    setReplanChanges(changes);
+  async function handleReplaceTodayInCycle() {
+    if (!selectedTemplate) return;
+    await assignTemplateToCycleDay(todayCycleInfo.dayIndex, {
+      kind: 'template',
+      templateId: selectedTemplate.id,
+      unavailable: false,
+    });
+    setCycleReplacedToday(true);
   }
 
   function updateSet(blockIndex: number, setId: string, patch: Partial<WorkoutSet>) {
@@ -738,8 +726,11 @@ export function WorkoutPage({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge tone={isOverridingPlanned ? 'warn' : 'accent'}>
                     {isOverridingPlanned
-                      ? `Au lieu de ${SESSION_TYPE_LABELS[todayPlannedType].shortLabel}`
-                      : `Prévu • ${BLOCK_LABELS[profile.activeBlock].shortLabel}`}
+                      ? `Hors cycle (prévu : ${todayCycleInfo.template?.shortName ?? todayCycleInfo.label})`
+                      : `Jour ${todayCycleInfo.dayIndex + 1}/${trainingCycle.slots.length} • ${BLOCK_LABELS[profile.activeBlock].shortLabel}`}
+                  </Badge>
+                  <Badge tone={trainingCycle.adaptationMode === 'auto' ? 'ok' : 'skill'}>
+                    {trainingCycle.adaptationMode === 'auto' ? 'Auto' : 'Manuel'}
                   </Badge>
                   <Badge tone="neutral">
                     {getProgrammingPhase(workoutSessions.filter((s) => Boolean(s.completedAt)).length).label}
@@ -754,7 +745,9 @@ export function WorkoutPage({
                       : 'Repos prévu aujourd’hui'}
                 </h2>
                 <p className="mt-0.5 text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
-                  {getProgrammingPhase(workoutSessions.filter((s) => Boolean(s.completedAt)).length).subtitle}
+                  {trainingCycle.adaptationMode === 'auto'
+                    ? getProgrammingPhase(workoutSessions.filter((s) => Boolean(s.completedAt)).length).subtitle
+                    : 'Mode manuel : séries, reps, charges et repos exacts de ta séance type.'}
                 </p>
                 {draftSession ? (
                   <p className="mt-1 text-xs font-medium" style={{ color: 'var(--muted)' }}>
@@ -764,7 +757,7 @@ export function WorkoutPage({
                   </p>
                 ) : (
                   <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
-                    Journée de récupération dans ton Setup. Choisis une séance ci-dessous si tu veux quand même t’entraîner.
+                    Journée de récupération dans ton cycle. Choisis une séance ci-dessous si tu veux quand même t’entraîner.
                   </p>
                 )}
               </div>
@@ -787,78 +780,84 @@ export function WorkoutPage({
               ) : null}
             </div>
 
-            {/* Session picker row */}
+            {/* Unified Session Picker */}
             <div className="space-y-3">
-              <div>
-                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                  Séances du planning
-                </p>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {SESSION_CHOICES.map((choice) => {
-                    const isSelected = !selectedTemplate && activeSessionType === choice.type;
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                    Choisir une séance
+                  </p>
+                  <div className="flex gap-1">
+                    <button
+                      id="workout-picker-scope-cycle"
+                      type="button"
+                      aria-pressed={pickerScope === 'cycle'}
+                      onClick={() => setPickerScope('cycle')}
+                      className="min-h-[48px] rounded-xl border px-2.5 text-[10px] font-extrabold transition-colors"
+                      style={{
+                        backgroundColor: pickerScope === 'cycle' ? 'var(--accent)' : 'var(--surface-muted)',
+                        borderColor: pickerScope === 'cycle' ? 'var(--accent)' : 'var(--border)',
+                        color: pickerScope === 'cycle' ? 'var(--accent-ink)' : 'var(--muted)',
+                      }}
+                    >
+                      Mon cycle
+                    </button>
+                    <button
+                      id="workout-picker-scope-all"
+                      type="button"
+                      aria-pressed={pickerScope === 'all'}
+                      onClick={() => setPickerScope('all')}
+                      className="min-h-[48px] rounded-xl border px-2.5 text-[10px] font-extrabold transition-colors"
+                      style={{
+                        backgroundColor: pickerScope === 'all' ? 'var(--skill)' : 'var(--surface-muted)',
+                        borderColor: pickerScope === 'all' ? 'var(--skill)' : 'var(--border)',
+                        color: pickerScope === 'all' ? '#090b0e' : 'var(--muted)',
+                      }}
+                    >
+                      Toutes ({workoutTemplates.length})
+                    </button>
+                  </div>
+                </div>
+                <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                  {visiblePickerTemplates.map((tpl) => {
+                    const isSelected = selectedTemplate
+                      ? selectedTemplate.id === tpl.id
+                      : todayCycleInfo.template?.id === tpl.id;
+                    const inCycle = cycleTemplateIdSet.has(tpl.id);
                     return (
                       <button
-                        key={choice.type}
-                        id={`workout-session-choice-${choice.type}`}
+                        key={tpl.id}
+                        id={`workout-template-choice-${tpl.id}`}
                         type="button"
                         aria-pressed={isSelected}
                         onClick={() => {
-                          setReplanChanges(null);
+                          setCycleReplacedToday(false);
                           setExpressMode(false);
-                          setSelectedTemplateId(null);
-                          setSelectedSessionType(choice.type);
+                          setSelectedTemplateId(tpl.id);
+                          if (tpl.category === 'abs') {
+                            setAbsFinisherMode('none');
+                          }
                         }}
-                        className="min-h-[48px] rounded-xl border px-1.5 text-[11px] font-bold transition-colors"
+                        className="flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[11px] font-bold whitespace-nowrap transition-colors"
                         style={{
                           backgroundColor: isSelected ? 'var(--accent)' : 'var(--surface-muted)',
                           borderColor: isSelected ? 'var(--accent)' : 'var(--border)',
                           color: isSelected ? 'var(--accent-ink)' : 'var(--ink-secondary)',
                         }}
                       >
-                        {choice.short}
+                        {inCycle && !isSelected ? (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: 'var(--accent)' }}
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        {tpl.shortName}
                       </button>
                     );
                   })}
                 </div>
               </div>
-
-              {freeCategoryTemplates.length > 0 ? (
-                <div>
-                  <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                    Toutes les séances &amp; libre
-                  </p>
-                  <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                    {freeCategoryTemplates.map((tpl) => {
-                      const isSelected = selectedTemplateId === tpl.id;
-                      return (
-                        <button
-                          key={tpl.id}
-                          id={`workout-template-choice-${tpl.id}`}
-                          type="button"
-                          aria-pressed={isSelected}
-                          onClick={() => {
-                            setReplanChanges(null);
-                            setExpressMode(false);
-                            setSelectedTemplateId(tpl.id);
-                            setSelectedSessionType(tpl.baseSessionType);
-                            if (tpl.category === 'abs') {
-                              setAbsFinisherMode('none');
-                            }
-                          }}
-                          className="min-h-[48px] shrink-0 rounded-xl border px-3 text-[11px] font-bold whitespace-nowrap transition-colors"
-                          style={{
-                            backgroundColor: isSelected ? 'var(--skill)' : 'var(--surface-muted)',
-                            borderColor: isSelected ? 'var(--skill)' : 'var(--border)',
-                            color: isSelected ? '#090b0e' : 'var(--ink-secondary)',
-                          }}
-                        >
-                          {tpl.shortName}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
 
               {selectedTemplate?.category !== 'abs' ? (
                 <div>
@@ -897,7 +896,7 @@ export function WorkoutPage({
               ) : null}
             </div>
 
-            {/* Dynamic auto-replan prompt if overriding planned session */}
+            {/* Dynamic cycle override prompt */}
             {isOverridingPlanned ? (
               <div
                 id="workout-override-banner"
@@ -908,19 +907,19 @@ export function WorkoutPage({
                 }}
               >
                 <p className="text-xs font-semibold leading-snug" style={{ color: 'var(--ink)' }}>
-                  Prévu : <strong>{SESSION_TYPE_LABELS[todayPlannedType].shortLabel}</strong>. Rééquilibrer le reste de la semaine ?
+                  Prévu : <strong>{todayCycleInfo.template?.shortName ?? todayCycleInfo.label}</strong>. Remplacer aujourd’hui (Jour {todayCycleInfo.dayIndex + 1}) dans le cycle ?
                 </p>
                 <Button
-                  id="workout-adapt-week-btn"
+                  id="workout-adapt-cycle-btn"
                   variant="secondary"
-                  onClick={() => void handleAdaptWeek()}
+                  onClick={() => void handleReplaceTodayInCycle()}
                 >
                   <RefreshCw size={14} />
-                  Adapter la semaine
+                  Remplacer Jour {todayCycleInfo.dayIndex + 1}
                 </Button>
-                {replanChanges && replanChanges.length > 0 ? (
+                {cycleReplacedToday ? (
                   <p className="w-full text-[11px] font-semibold" style={{ color: 'var(--ok)' }}>
-                    Semaine adaptée ({replanChanges.map((c) => `${c.dayLabel} → ${SESSION_TYPE_LABELS[c.to].shortLabel}`).join(' · ')}).
+                    Jour {todayCycleInfo.dayIndex + 1} mis à jour dans ton cycle.
                   </p>
                 ) : null}
               </div>
@@ -1603,7 +1602,6 @@ export function WorkoutPage({
           <WorkoutSummaryView
             session={draftSession}
             catalogMap={catalogMap}
-            preferences={preferences}
             elapsedSeconds={elapsedSeconds}
             durationMin={durationMin}
             onDurationChange={setDurationMin}
@@ -1611,9 +1609,6 @@ export function WorkoutPage({
             onFeedbackChange={setFeedback}
             notes={sessionNotes}
             onNotesChange={setSessionNotes}
-            onRateExercise={async (exId, status) => {
-              await setExercisePreference(exId, status);
-            }}
             onBackToActive={() => setPhase('active')}
             onSaveComplete={handleSaveComplete}
             saving={saving}
@@ -1644,7 +1639,7 @@ export function WorkoutPage({
                 {draftSession?.title ?? 'Entraînement'} • {durationMin} min
               </p>
               <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-                Tes séries, ton ressenti et tes préférences alimentent automatiquement ta prochaine séance et tes statistiques.
+                Tes séries, ton ressenti et tes réglages alimentent automatiquement ta prochaine séance et tes statistiques.
               </p>
             </div>
             <div className="space-y-2">
@@ -1666,7 +1661,6 @@ export function WorkoutPage({
                       className="px-2 text-xs"
                       onClick={() => {
                         setSelectedTemplateId('tpl-abs-circuit');
-                        setSelectedSessionType('bonus_6');
                         setAbsFinisherMode('none');
                         setElapsedSeconds(0);
                         timerStartRef.current = null;
@@ -1681,7 +1675,6 @@ export function WorkoutPage({
                       className="px-2 text-xs"
                       onClick={() => {
                         setSelectedTemplateId('tpl-abs-feeling');
-                        setSelectedSessionType('bonus_6');
                         setAbsFinisherMode('none');
                         setElapsedSeconds(0);
                         timerStartRef.current = null;
@@ -1802,11 +1795,10 @@ export function WorkoutPage({
         catalog={catalog}
         activeEquipment={activeEquipmentProfile}
         preferences={preferences}
-        preference={sheetState ? prefMap.get(sheetState.exercise.id) : undefined}
+        activeExerciseIds={activeExerciseIds}
+        isActiveInPool={sheetState ? activePoolSet.has(sheetState.exercise.id) : false}
         onClose={() => setSheetState(null)}
-        onSetPreference={async (exId, status) => {
-          await setExercisePreference(exId, status);
-        }}
+        onToggleActiveInPool={toggleActiveExercise}
         onSwapToday={handleSwapExerciseLocal}
         onRemoveToday={handleRemoveExerciseToday}
         onAnalyzeVideo={onNavigateVideoAnalysis}

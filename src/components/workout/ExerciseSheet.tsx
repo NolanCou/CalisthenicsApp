@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
-  Ban,
+  Check,
   CheckCircle2,
   ExternalLink,
   Film,
   MapPin,
-  Pin,
   ShieldAlert,
   Trash2,
   Video,
@@ -16,7 +15,6 @@ import type {
   EquipmentProfile,
   Exercise,
   ExercisePreference,
-  ExercisePreferenceStatus,
 } from '../../domain/schemas.js';
 import { listFormVideoRecords, type FormVideoRecord } from '../../lib/form-video-vault.ts';
 import { Badge, Button, SegmentedTabs, Sheet } from '../ui/Primitives.tsx';
@@ -31,10 +29,11 @@ interface ExerciseSheetProps {
   catalog: Exercise[];
   activeEquipment: EquipmentProfile;
   preferences: ExercisePreference[];
-  preference: ExercisePreference | undefined;
+  activeExerciseIds: string[];
+  isActiveInPool: boolean;
   initialTab?: ExerciseSheetTab;
   onClose: () => void;
-  onSetPreference: (exerciseId: string, status: ExercisePreferenceStatus) => Promise<void> | void;
+  onToggleActiveInPool: (exerciseId: string) => Promise<boolean> | void;
   onSwapToday: (fromExerciseId: string, toExerciseId: string) => void;
   onRemoveToday?: (exerciseId: string) => void;
   onAnalyzeVideo: (exerciseId: string) => void;
@@ -63,10 +62,11 @@ export function ExerciseSheet({
   catalog,
   activeEquipment,
   preferences,
-  preference,
+  activeExerciseIds,
+  isActiveInPool,
   initialTab = 'guide',
   onClose,
-  onSetPreference,
+  onToggleActiveInPool,
   onSwapToday,
   onRemoveToday,
   onAnalyzeVideo,
@@ -95,13 +95,17 @@ export function ExerciseSheet({
 
   const alternatives = useMemo(() => {
     if (!exercise) return [];
-    return getAlternativeExercises(exercise.id, catalog, activeEquipment, preferences).slice(0, 8);
-  }, [exercise, catalog, activeEquipment, preferences]);
+    return getAlternativeExercises(
+      exercise.id,
+      catalog,
+      activeEquipment,
+      preferences,
+      activeExerciseIds,
+    ).slice(0, 8);
+  }, [exercise, catalog, activeEquipment, preferences, activeExerciseIds]);
 
   if (!exercise) return null;
 
-  const isPinned = preference?.status === 'pinned';
-  const isExcluded = preference?.status === 'excluded';
   const riskMeta = RISK_META[exercise.tendonRiskLevel];
   const demoSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
     exercise.videoSearchQuery ?? `${exercise.standardName ?? exercise.name} calisthenics technique tutorial`,
@@ -168,8 +172,11 @@ export function ExerciseSheet({
                   {TENDON_ZONE_LABELS[zone].shortLabel}
                 </Badge>
               ))}
-              {isPinned ? <Badge tone="accent">Épinglé</Badge> : null}
-              {isExcluded ? <Badge tone="danger">Exclu</Badge> : null}
+              {isActiveInPool ? (
+                <Badge tone="accent">Actif (Focus)</Badge>
+              ) : (
+                <Badge tone="neutral">En réserve</Badge>
+              )}
             </div>
 
             {exercise.setupCueNoFloorTape ? (
@@ -379,44 +386,31 @@ export function ExerciseSheet({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className={`grid gap-2 ${onRemoveToday ? 'grid-cols-2' : 'grid-cols-1'}`}>
               <Button
-                id="exercise-sheet-pin-btn"
-                variant={isPinned ? 'skill' : 'secondary'}
-                onClick={() =>
-                  void onSetPreference(exercise.id, isPinned ? 'neutral' : 'pinned')
-                }
+                id="exercise-sheet-active-pool-btn"
+                variant={isActiveInPool ? 'primary' : 'secondary'}
+                className="px-2 text-xs"
+                onClick={() => void onToggleActiveInPool(exercise.id)}
               >
-                <Pin size={16} />
-                {isPinned ? 'Désépingler' : 'Épingler'}
+                {isActiveInPool ? <Check size={15} /> : null}
+                {isActiveInPool ? 'Dans mes actifs' : 'Activer dans mon focus'}
               </Button>
               {onRemoveToday ? (
                 <Button
                   id="exercise-sheet-remove-today-btn"
                   variant="ghost"
+                  className="px-2 text-xs"
                   onClick={() => {
                     onRemoveToday(exercise.id);
                     onClose();
                   }}
                 >
-                  <Trash2 size={16} />
+                  <Trash2 size={15} />
                   Retirer du jour
                 </Button>
               ) : null}
             </div>
-
-            <Button
-              id="exercise-sheet-exclude-btn"
-              variant={isExcluded ? 'secondary' : 'danger'}
-              fullWidth
-              onClick={() => {
-                void onSetPreference(exercise.id, isExcluded ? 'neutral' : 'excluded');
-                onClose();
-              }}
-            >
-              <Ban size={16} />
-              {isExcluded ? 'Réintégrer l’exercice' : 'Exclure définitivement'}
-            </Button>
           </div>
         )}
       </div>

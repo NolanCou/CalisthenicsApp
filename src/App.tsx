@@ -39,6 +39,7 @@ function AppShell() {
   const [coachSubTab, setCoachSubTab] = useState<CoachSubTab>('chat');
   const [videoExerciseId, setVideoExerciseId] = useState<string | null>(null);
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
+  const [prefilledCoachPrompt, setPrefilledCoachPrompt] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -68,13 +69,23 @@ function AppShell() {
         setActiveTab('workout');
       }
     };
+    const onAskAiCoachEvent = (ev: Event) => {
+      const custom = ev as CustomEvent<{ prompt?: string }>;
+      if (custom.detail?.prompt) {
+        setPrefilledCoachPrompt(custom.detail.prompt);
+        setCoachSubTab('chat');
+        setActiveTab('coach');
+      }
+    };
     window.addEventListener('apex:open-form-lab', onOpenFormLab);
     window.addEventListener('apex:open-workout-manager', onOpenWorkoutManager);
     window.addEventListener('apex:launch-template', onLaunchTemplate);
+    window.addEventListener('apex:ask-ai-coach', onAskAiCoachEvent);
     return () => {
       window.removeEventListener('apex:open-form-lab', onOpenFormLab);
       window.removeEventListener('apex:open-workout-manager', onOpenWorkoutManager);
       window.removeEventListener('apex:launch-template', onLaunchTemplate);
+      window.removeEventListener('apex:ask-ai-coach', onAskAiCoachEvent);
     };
   }, []);
 
@@ -87,6 +98,12 @@ function AppShell() {
   function handleLaunchTemplate(templateId: string) {
     setPendingTemplateId(templateId);
     setActiveTab('workout');
+  }
+
+  function handleAskAiCoach(prompt: string) {
+    setPrefilledCoachPrompt(prompt);
+    setCoachSubTab('chat');
+    setActiveTab('coach');
   }
 
   return (
@@ -135,6 +152,7 @@ function AppShell() {
               onSubTabChange={setSetupSubTab}
               onLaunchWorkout={() => setActiveTab('workout')}
               onLaunchTemplate={handleLaunchTemplate}
+              onAskAiCoach={handleAskAiCoach}
             />
           ) : null}
 
@@ -150,6 +168,8 @@ function AppShell() {
             <CoachPage
               initialSubTab={coachSubTab}
               preselectedVideoExerciseId={videoExerciseId}
+              prefilledChatPrompt={prefilledCoachPrompt}
+              onConsumePrefilledChatPrompt={() => setPrefilledCoachPrompt(null)}
               onSubTabChange={setCoachSubTab}
             />
           ) : null}

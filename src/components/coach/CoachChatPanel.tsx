@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertCircle, KeyRound, MessageSquare, Send } from 'lucide-react';
 import {
   AiCoachResponseSchema,
@@ -12,7 +12,9 @@ import {
   type Goal,
   type PersonalRecord,
   type TendonCheckin,
+  type TrainingCycle,
   type WeeklySchedule,
+  type WorkoutTemplate,
 } from '../../domain/schemas.js';
 import { Badge, Button, Card, SectionHeader } from '../ui/Primitives.tsx';
 import { ActionProposalDiffCard } from './ActionProposalDiffCard.tsx';
@@ -22,6 +24,9 @@ interface CoachChatPanelProps {
   goals: Goal[];
   equipmentProfiles: EquipmentProfile[];
   weeklySchedule: WeeklySchedule;
+  trainingCycle: TrainingCycle;
+  workoutTemplates: WorkoutTemplate[];
+  activeExerciseIds: string[];
   climbingLogs: ClimbingLog[];
   tendonCheckins: TendonCheckin[];
   personalRecords: PersonalRecord[];
@@ -29,6 +34,8 @@ interface CoachChatPanelProps {
   aiHistory: AiHistoryEntry[];
   aiKeyConfigured: boolean;
   isAuthenticated: boolean;
+  prefilledPrompt?: string | null;
+  onConsumePrefilledPrompt?: () => void;
   getIdToken: () => Promise<string | null>;
   onRecordEntry: (entry: {
     kind: 'coach_diff';
@@ -43,6 +50,7 @@ interface CoachChatPanelProps {
 }
 
 const QUICK_CHIPS = [
+  'Adapter mon cycle & mes séances',
   'Gêne coude après bloc',
   '10 jours vacances barre seule',
   "Trop facile aujourd'hui",
@@ -53,6 +61,9 @@ export function CoachChatPanel({
   goals,
   equipmentProfiles,
   weeklySchedule,
+  trainingCycle,
+  workoutTemplates,
+  activeExerciseIds,
   climbingLogs,
   tendonCheckins,
   personalRecords,
@@ -60,6 +71,8 @@ export function CoachChatPanel({
   aiHistory,
   aiKeyConfigured,
   isAuthenticated,
+  prefilledPrompt,
+  onConsumePrefilledPrompt,
   getIdToken,
   onRecordEntry,
   onApplyActions,
@@ -70,6 +83,12 @@ export function CoachChatPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!prefilledPrompt) return;
+    setMessage(prefilledPrompt);
+    onConsumePrefilledPrompt?.();
+  }, [prefilledPrompt, onConsumePrefilledPrompt]);
 
   const chatEntries = aiHistory
     .filter((h) => h.kind === 'coach_diff')
@@ -99,6 +118,18 @@ export function CoachChatPanel({
         goals: goals.slice(0, 10),
         equipmentProfiles: equipmentProfiles.slice(0, 15),
         weeklySchedule,
+        trainingCycle,
+        workoutTemplates: workoutTemplates.slice(0, 30).map((tpl) => ({
+          id: tpl.id,
+          name: tpl.name,
+          category: tpl.category,
+          durationMin: tpl.durationMin,
+          blocksSummary: tpl.blocks
+            .map((b) => `${b.exerciseId} ${b.sets}x${b.repsOrSec}`)
+            .join(', ')
+            .slice(0, 500),
+        })),
+        activeExerciseIds: activeExerciseIds.slice(0, 120),
         recentClimbingLogs: climbingLogs.slice(-10),
         recentCheckins: tendonCheckins.slice(-10),
         personalRecords: personalRecords.slice(0, 20),

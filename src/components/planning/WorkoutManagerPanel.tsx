@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  CalendarPlus,
   Check,
   Copy,
   Layers,
@@ -10,11 +11,15 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
+import { getCycleDayDisplayLabel } from '../../domain/cycle.js';
 import type {
+  CycleSlot,
   Exercise,
   PlannedExerciseBlock,
+  TrainingCycle,
   WorkoutTemplate,
   WorkoutTemplateBlock,
   WorkoutTemplateCategory,
@@ -25,11 +30,17 @@ interface WorkoutManagerPanelProps {
   catalog: Exercise[];
   templates: WorkoutTemplate[];
   activeExerciseIds: string[];
+  cycle: TrainingCycle;
+  initialEditTemplateId?: string | null;
+  onConsumeInitialEditTemplateId?: () => void;
   onLaunchTemplate: (templateId: string) => void;
   onToggleActiveExercise: (exerciseId: string) => Promise<boolean> | void;
   onSaveTemplate: (template: WorkoutTemplate) => Promise<boolean> | void;
   onDeleteTemplate: (templateId: string) => Promise<boolean> | void;
   onResetDefaults: () => Promise<boolean> | void;
+  onAssignToCycleDay: (dayIndex: number, slotPatch: Partial<CycleSlot>) => Promise<boolean> | void;
+  onAppendToCycle: (templateId: string) => Promise<boolean> | void;
+  onAskAiCoach: () => void;
 }
 
 const CATEGORY_META: Record<
@@ -94,14 +105,21 @@ export function WorkoutManagerPanel({
   catalog,
   templates,
   activeExerciseIds,
+  cycle,
+  initialEditTemplateId,
+  onConsumeInitialEditTemplateId,
   onLaunchTemplate,
   onToggleActiveExercise,
   onSaveTemplate,
   onDeleteTemplate,
   onResetDefaults,
+  onAssignToCycleDay,
+  onAppendToCycle,
+  onAskAiCoach,
 }: WorkoutManagerPanelProps) {
   const [innerTab, setInnerTab] = useState<'templates' | 'pool'>('templates');
   const [editing, setEditing] = useState<WorkoutTemplate | null>(null);
+  const [cyclePickerTpl, setCyclePickerTpl] = useState<WorkoutTemplate | null>(null);
   const [showAddBlockPicker, setShowAddBlockPicker] = useState(false);
   const [addBlockSearch, setAddBlockSearch] = useState('');
   const [poolSearch, setPoolSearch] = useState('');
@@ -110,8 +128,27 @@ export function WorkoutManagerPanel({
   const [confirmReset, setConfirmReset] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (!initialEditTemplateId) return;
+    const found = templates.find((t) => t.id === initialEditTemplateId);
+    if (found) {
+      setInnerTab('templates');
+      setEditing({ ...found, blocks: found.blocks.map((b) => ({ ...b })) });
+    }
+    onConsumeInitialEditTemplateId?.();
+  }, [initialEditTemplateId, templates, onConsumeInitialEditTemplateId]);
+
   const catalogMap = useMemo(() => new Map(catalog.map((e) => [e.id, e])), [catalog]);
   const activeSet = useMemo(() => new Set(activeExerciseIds), [activeExerciseIds]);
+  const cycleCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const slot of cycle.slots) {
+      if (slot.kind === 'template' && slot.templateId) {
+        map.set(slot.templateId, (map.get(slot.templateId) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [cycle.slots]);
 
   const filteredPool = useMemo(() => {
     const q = poolSearch.trim().toLowerCase();
@@ -280,8 +317,8 @@ export function WorkoutManagerPanel({
     <div id="workout-manager-panel" className="space-y-4">
       <Card className="surface-card space-y-3">
         <SectionHeader
-          title="Gestionnaire de séances"
-          subtitle="Modifie tes séances types et choisis les seuls exercices actifs sur lesquels progresser."
+          title="Gestionnaire de séances & exercices"
+          subtitle="Crée, ajuste et intègre tes séances à ton cycle, puis choisis tes seuls exercices actifs."
           action={<SlidersHorizontal size={19} style={{ color: 'var(--accent)' }} />}
         />
 
@@ -291,7 +328,7 @@ export function WorkoutManagerPanel({
           onChange={setInnerTab}
           options={[
             { value: 'templates', label: `Séances (${templates.length})` },
-            { value: 'pool', label: `Pool actif (${activeExerciseIds.length})` },
+            { value: 'pool', label: `Exercices (${activeExerciseIds.length}/${catalog.length})` },
           ]}
         />
       </Card>
@@ -303,44 +340,53 @@ export function WorkoutManagerPanel({
               <Plus size={16} />
               Nouvelle séance
             </Button>
-            <Button
-              id="manager-reset-defaults-btn"
-              variant={confirmReset ? 'danger' : 'secondary'}
-              disabled={busy}
-              onClick={async () => {
-                if (!confirmReset) {
-                  setConfirmReset(true);
-                  return;
-                }
-                setBusy(true);
-                try {
-                  await onResetDefaults();
-                  setConfirmReset(false);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <RotateCcw size={15} />
-              {confirmReset ? 'Confirmer reset' : 'Modèles de base'}
+            <Button id="manager-ask-ai-btn" variant="skill" onClick={onAskAiCoach}>
+              <Sparkles size={15} />
+              Adapter avec IA
             </Button>
           </div>
+          <Button
+            id="manager-reset-defaults-btn"
+            variant={confirmReset ? 'danger' : 'ghost'}
+            fullWidth
+            disabled={busy}
+            onClick={async () => {
+              if (!confirmReset) {
+                setConfirmReset(true);
+                return;
+              }
+              setBusy(true);
+              try {
+                await onResetDefaults();
+                setConfirmReset(false);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <RotateCcw size={15} />
+            {confirmReset ? 'Confirmer la restauration de base' : 'Restaurer les modèles de base'}
+          </Button>
 
           {confirmReset ? (
             <p className="text-[11px] font-semibold" style={{ color: 'var(--warn)' }}>
-              Touche à nouveau pour restaurer les 10 séances types et les 32 exercices actifs d’origine (tes vidéos et séances effectuées restent intactes).
+              Touche à nouveau pour restaurer les 10 séances types, le cycle 7 jours et les 32 exercices actifs d’origine (tes vidéos et séances effectuées restent intactes).
             </p>
           ) : null}
 
           {templates.map((tpl) => {
             const cat = CATEGORY_META[tpl.category];
             const circuits = summarizeCircuits(tpl);
+            const cycleCount = cycleCountMap.get(tpl.id) ?? 0;
             return (
               <Card key={tpl.id} id={`manager-template-card-${tpl.id}`} className="surface-card space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone={cat.tone}>{cat.label}</Badge>
+                      {cycleCount > 0 ? (
+                        <Badge tone="ok">Dans le cycle (×{cycleCount})</Badge>
+                      ) : null}
                       <Badge tone="neutral">{tpl.blocks.length} exos</Badge>
                       <span className="font-mono-num text-[11px] font-bold" style={{ color: 'var(--muted)' }}>
                         ~{tpl.durationMin} min
@@ -374,7 +420,7 @@ export function WorkoutManagerPanel({
                   </div>
                 ) : null}
 
-                <div className="grid grid-cols-3 gap-2 pt-1">
+                <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
                   <Button
                     id={`manager-launch-${tpl.id}`}
                     variant="primary"
@@ -391,6 +437,15 @@ export function WorkoutManagerPanel({
                     onClick={() => setEditing({ ...tpl, blocks: tpl.blocks.map((b) => ({ ...b })) })}
                   >
                     Modifier
+                  </Button>
+                  <Button
+                    id={`manager-add-cycle-${tpl.id}`}
+                    variant="skill"
+                    className="px-2 text-xs"
+                    onClick={() => setCyclePickerTpl(tpl)}
+                  >
+                    <CalendarPlus size={13} />
+                    + Cycle
                   </Button>
                   <Button
                     id={`manager-dup-${tpl.id}`}
@@ -734,7 +789,7 @@ export function WorkoutManagerPanel({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className={`grid gap-2 ${ex?.metricType === 'weighted_reps' ? 'grid-cols-4' : 'grid-cols-3'}`}>
                       <div>
                         <span className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>Séries</span>
                         <input
@@ -742,11 +797,13 @@ export function WorkoutManagerPanel({
                           min={1}
                           max={8}
                           value={blk.sets}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const nextSets = Math.min(8, Math.max(1, Number(e.target.value) || 1));
                             updateEditingBlock(idx, {
-                              sets: Math.min(8, Math.max(1, Number(e.target.value) || 1)),
-                            })
-                          }
+                              sets: nextSets,
+                              ...(blk.circuitMode === 'interval_30_10' ? { circuitRounds: nextSets } : {}),
+                            });
+                          }}
                           className="font-mono-num min-h-[42px] w-full rounded-xl border px-2 text-xs font-bold"
                           style={{
                             backgroundColor: 'var(--surface)',
@@ -777,6 +834,32 @@ export function WorkoutManagerPanel({
                           }}
                         />
                       </div>
+                      {ex?.metricType === 'weighted_reps' ? (
+                        <div>
+                          <span className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>Lest (kg)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={200}
+                            step={2.5}
+                            placeholder="Auto"
+                            value={blk.targetLoadKg ?? ''}
+                            onChange={(e) => {
+                              const raw = e.target.value.trim();
+                              updateEditingBlock(idx, {
+                                targetLoadKg:
+                                  raw === '' ? undefined : Math.min(200, Math.max(0, Number(raw) || 0)),
+                              });
+                            }}
+                            className="font-mono-num min-h-[42px] w-full rounded-xl border px-2 text-xs font-bold"
+                            style={{
+                              backgroundColor: 'var(--surface)',
+                              borderColor: 'var(--border)',
+                              color: 'var(--ink)',
+                            }}
+                          />
+                        </div>
+                      ) : null}
                       <div>
                         <span className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>Repos (s)</span>
                         <input
@@ -835,26 +918,48 @@ export function WorkoutManagerPanel({
                       </button>
 
                       {inCircuit ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateEditingBlock(idx, {
-                              circuitMode:
-                                blk.circuitMode === 'interval_30_10' ? 'rounds' : 'interval_30_10',
-                              ...(blk.circuitMode === 'interval_30_10'
-                                ? { circuitWorkSec: undefined, circuitRestSec: 90 }
-                                : { circuitWorkSec: 30, circuitRestSec: 10 }),
-                            })
-                          }
-                          className="min-h-[38px] rounded-xl border px-2.5 text-[11px] font-bold"
-                          style={{
-                            backgroundColor: 'var(--surface)',
-                            borderColor: 'var(--border)',
-                            color: 'var(--ink-secondary)',
-                          }}
-                        >
-                          {blk.circuitMode === 'interval_30_10' ? 'Chrono 30s / 10s' : 'Par tours'}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateEditingBlock(idx, {
+                                circuitMode:
+                                  blk.circuitMode === 'interval_30_10' ? 'rounds' : 'interval_30_10',
+                                ...(blk.circuitMode === 'interval_30_10'
+                                  ? { circuitWorkSec: undefined, circuitRestSec: 90 }
+                                  : { circuitWorkSec: 30, circuitRestSec: 10 }),
+                              })
+                            }
+                            className="min-h-[38px] rounded-xl border px-2.5 text-[11px] font-bold"
+                            style={{
+                              backgroundColor: 'var(--surface)',
+                              borderColor: 'var(--border)',
+                              color: 'var(--ink-secondary)',
+                            }}
+                          >
+                            {blk.circuitMode === 'interval_30_10' ? 'Chrono 30s / 10s' : 'Par tours'}
+                          </button>
+                          <label className="inline-flex items-center gap-1 text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
+                            Tours
+                            <input
+                              type="number"
+                              min={1}
+                              max={6}
+                              value={blk.circuitRounds ?? 3}
+                              onChange={(e) =>
+                                updateEditingBlock(idx, {
+                                  circuitRounds: Math.min(6, Math.max(1, Number(e.target.value) || 1)),
+                                })
+                              }
+                              className="font-mono-num h-[38px] w-14 rounded-xl border px-2 text-xs font-bold"
+                              style={{
+                                backgroundColor: 'var(--surface)',
+                                borderColor: 'var(--border)',
+                                color: 'var(--ink)',
+                              }}
+                            />
+                          </label>
+                        </>
                       ) : null}
                     </div>
                   </div>
@@ -872,6 +977,92 @@ export function WorkoutManagerPanel({
                   Supprimer cette séance perso
                 </Button>
               ) : null}
+            </div>
+          </div>
+        ) : null}
+      </Sheet>
+
+      {/* Quick assign template into Cycle Sheet */}
+      <Sheet
+        id="template-cycle-picker-sheet"
+        open={Boolean(cyclePickerTpl)}
+        onClose={() => setCyclePickerTpl(null)}
+        title={cyclePickerTpl ? `Intégrer « ${cyclePickerTpl.shortName} »` : 'Intégrer au cycle'}
+        subtitle="Remplace un jour existant ou ajoute un nouveau jour à ton cycle."
+      >
+        {cyclePickerTpl ? (
+          <div className="space-y-3">
+            {cycle.slots.length < 28 ? (
+              <Button
+                id="cycle-picker-append-btn"
+                variant="primary"
+                fullWidth
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await onAppendToCycle(cyclePickerTpl.id);
+                    setCyclePickerTpl(null);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <Plus size={16} />
+                Ajouter en Jour {cycle.slots.length + 1} (allonger le cycle)
+              </Button>
+            ) : null}
+
+            <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+              Ou remplacer un jour existant
+            </p>
+            <div className="space-y-1.5">
+              {cycle.slots.map((slot, idx) => {
+                const label = getCycleDayDisplayLabel(cycle, idx);
+                const currentTpl =
+                  slot.kind === 'template' && slot.templateId
+                    ? templates.find((t) => t.id === slot.templateId)?.shortName ?? 'Séance'
+                    : slot.unavailable
+                      ? 'Indisponible'
+                      : slot.kind === 'climbing'
+                        ? 'Escalade'
+                        : 'Repos';
+                const alreadyHere =
+                  slot.kind === 'template' && slot.templateId === cyclePickerTpl.id;
+                return (
+                  <button
+                    key={slot.id}
+                    id={`cycle-picker-day-${idx}`}
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await onAssignToCycleDay(idx, {
+                          kind: 'template',
+                          templateId: cyclePickerTpl.id,
+                          unavailable: false,
+                        });
+                        setCyclePickerTpl(null);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border px-3 text-left text-xs font-bold"
+                    style={{
+                      backgroundColor: alreadyHere ? 'var(--accent-soft)' : 'var(--surface-muted)',
+                      borderColor: alreadyHere ? 'var(--accent)' : 'var(--border)',
+                      color: 'var(--ink)',
+                    }}
+                  >
+                    <span className="font-mono-num" style={{ color: 'var(--accent)' }}>
+                      {label.badge}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{currentTpl}</span>
+                    {alreadyHere ? <Badge tone="accent">Actuel</Badge> : null}
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : null}

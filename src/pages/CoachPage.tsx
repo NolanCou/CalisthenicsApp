@@ -11,12 +11,16 @@ export type CoachSubTab = 'chat' | 'video' | 'settings';
 interface CoachPageProps {
   initialSubTab?: CoachSubTab;
   preselectedVideoExerciseId?: string | null;
+  prefilledChatPrompt?: string | null;
+  onConsumePrefilledChatPrompt?: () => void;
   onSubTabChange?: (tab: CoachSubTab) => void;
 }
 
 export function CoachPage({
   initialSubTab = 'chat',
   preselectedVideoExerciseId = null,
+  prefilledChatPrompt = null,
+  onConsumePrefilledChatPrompt,
   onSubTabChange,
 }: CoachPageProps) {
   const {
@@ -30,6 +34,9 @@ export function CoachPage({
     goals,
     equipmentProfiles,
     catalog,
+    activeExerciseIds,
+    workoutTemplates,
+    trainingCycle,
     preferences,
     weeklySchedule,
     climbingLogs,
@@ -40,7 +47,6 @@ export function CoachPage({
     aiKeyStatus,
     saveAiApiKey,
     updateProfile,
-    setExercisePreference,
     resetTrainingHistory,
     getIdToken,
     recordAiEntry,
@@ -87,6 +93,9 @@ export function CoachPage({
           goals={goals}
           equipmentProfiles={equipmentProfiles}
           weeklySchedule={weeklySchedule}
+          trainingCycle={trainingCycle}
+          workoutTemplates={workoutTemplates}
+          activeExerciseIds={activeExerciseIds}
           climbingLogs={climbingLogs}
           tendonCheckins={tendonCheckins}
           personalRecords={personalRecords}
@@ -94,6 +103,8 @@ export function CoachPage({
           aiHistory={aiHistory}
           aiKeyConfigured={aiKeyStatus.configured}
           isAuthenticated={isAuthenticated}
+          prefilledPrompt={prefilledChatPrompt}
+          onConsumePrefilledPrompt={onConsumePrefilledChatPrompt}
           getIdToken={getIdToken}
           onRecordEntry={recordAiEntry}
           onApplyActions={async (historyId, actions) => {
@@ -145,8 +156,6 @@ export function CoachPage({
 
           <SettingsAndVaultPanel
             profile={profile}
-            catalog={catalog}
-            preferences={preferences}
             aiKeyStatus={aiKeyStatus}
             theme={theme}
             isAuthenticated={isAuthenticated}
@@ -154,9 +163,6 @@ export function CoachPage({
             onSaveAiKey={saveAiApiKey}
             onUpdateProfile={async (patch) => {
               await updateProfile(patch);
-            }}
-            onSetPreference={async (exId, status) => {
-              await setExercisePreference(exId, status);
             }}
             onResetTrainingHistory={resetTrainingHistory}
             onToggleTheme={toggleTheme}

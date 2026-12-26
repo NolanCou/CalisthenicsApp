@@ -11,6 +11,7 @@ import {
   GoalSchema,
   PersonalRecordSchema,
   TendonCheckinSchema,
+  TrainingCycleSchema,
   WeeklyScheduleSchema,
   WorkoutSessionSchema,
   type AiCoachResponse,
@@ -181,6 +182,20 @@ export const CoachChatRequestSchema = z.object({
     personalRecords: z.array(PersonalRecordSchema).max(20).optional(),
     pinnedExerciseIds: z.array(z.string().max(120)).max(30).optional(),
     excludedExerciseIds: z.array(z.string().max(120)).max(30).optional(),
+    trainingCycle: TrainingCycleSchema.optional(),
+    workoutTemplates: z
+      .array(
+        z.object({
+          id: z.string().max(120),
+          name: z.string().max(100),
+          category: z.string().max(30),
+          durationMin: z.number().int().min(10).max(180),
+          blocksSummary: z.string().max(500),
+        }),
+      )
+      .max(30)
+      .optional(),
+    activeExerciseIds: z.array(z.string().max(120)).max(120).optional(),
   }),
 });
 export type CoachChatRequest = z.infer<typeof CoachChatRequestSchema>;
@@ -690,10 +705,29 @@ export async function runCoachChat(
     .map((h) => `${h.role === 'user' ? 'Athlète' : 'Coach'}: ${h.content}`)
     .join('\n');
 
+  const cycleSummary = context.trainingCycle
+    ? `${context.trainingCycle.name} (${context.trainingCycle.lengthDays} j, mode=${context.trainingCycle.adaptationMode}, début=${context.trainingCycle.startDate}) : ` +
+      context.trainingCycle.slots
+        .map(
+          (s, i) =>
+            `J${i + 1}=${s.unavailable ? 'indispo' : s.kind === 'template' ? (s.templateId ?? 'template') : s.kind}`,
+        )
+        .join(' | ')
+    : scheduleSummary;
+  const templatesSummary = (context.workoutTemplates ?? [])
+    .map((t) => `- ${t.id} (${t.category}, ${t.durationMin}m) : ${t.name} [${t.blocksSummary}]`)
+    .join('\n');
+  const activePoolText = (context.activeExerciseIds ?? []).length
+    ? (context.activeExerciseIds ?? []).join(', ')
+    : 'Non renseigné';
+
   const promptText = `Contexte actuel de l'athlète :
 - Profil : ${context.profile.displayName}, ${context.profile.currentWeightKg} kg, bloc actif=${context.profile.activeBlock}, matériel actif=${context.profile.activeEquipmentProfileId}, Bonus #6=${context.profile.bonusSessionEnabled ? `ON (${context.profile.bonusModule})` : 'OFF'}, semaines depuis deload=${context.profile.weeksSinceDeload}/${context.profile.deloadIntervalWeeks}, deload actif=${context.profile.deloadActive}
 - Note sensibilité doigts : ${context.profile.climbingFingerSensitivityNote}
-- Planning semaine : ${scheduleSummary}
+- Cycle actif : ${cycleSummary}
+- Séances types disponibles :
+${templatesSummary || 'Aucune'}
+- Pool d’exercices actifs (focus) : ${activePoolText}
 - Profils matériel disponibles :
 ${equipmentList}
 - Objectifs :
@@ -705,8 +739,6 @@ ${climbingSummary || 'Aucun'}
 - Check-ins tendineux récents :
 ${checkinSummary || 'Aucun'}
 - Résumé séances récentes : ${context.recentSessionsSummary || 'Aucun'}
-- Exercices épinglés : ${(context.pinnedExerciseIds ?? []).join(', ') || 'Aucun'}
-- Exercices exclus : ${(context.excludedExerciseIds ?? []).join(', ') || 'Aucun'}
 
 Historique récent de la conversation :
 ${historyText || 'Premier message'}

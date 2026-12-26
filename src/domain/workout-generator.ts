@@ -69,6 +69,7 @@ interface ExerciseBlueprint {
   restSecOverride?: number;
   setsOverride?: number;
   repsOrSecOverride?: number;
+  targetLoadKgOverride?: number;
   cuePrefix?: string;
   exactCue?: string;
   circuitGroupId?: string;
@@ -599,6 +600,7 @@ export interface GenerateWorkoutSessionParams {
   template?: WorkoutTemplate;
   activeExerciseIds?: string[];
   absFinisherMode?: AbsFinisherMode;
+  autoAdapt?: boolean;
 }
 
 function makeAbsFinisherBlocks(
@@ -745,6 +747,7 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
     template,
     activeExerciseIds,
     absFinisherMode,
+    autoAdapt = true,
   } = params;
 
   const referenceIso = activeCheckin?.loggedAt ?? `${scheduledDate}T12:00:00.000Z`;
@@ -782,7 +785,7 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
   for (const alert of traffic.activeAlerts) {
     avoidTendonsSet.add(alert.zone);
   }
-  const avoidTendons = Array.from(avoidTendonsSet);
+  const avoidTendons = autoAdapt ? Array.from(avoidTendonsSet) : [];
 
   const completedCount = pastSessions.filter((s) => Boolean(s.completedAt)).length;
   const phaseInfo = getProgrammingPhase(completedCount);
@@ -794,6 +797,7 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
         setsOverride: block.sets,
         repsOrSecOverride: block.repsOrSec,
         restSecOverride: block.restSec,
+        targetLoadKgOverride: block.targetLoadKg,
         exactCue: block.cue,
         circuitGroupId: block.circuitGroupId,
         circuitLabel: block.circuitLabel,
@@ -856,9 +860,11 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
     let assistanceCue = blueprint.assistanceCue ?? past?.lastAssistanceCue;
     let progressionCue =
       blueprint.exactCue ??
-      (ex.metricType === 'weighted_reps'
-        ? `Valider ${ex.repRangeMax} reps strictes (RPE ≤ 8,5) avant +${minInc} kg.`
-        : `Viser ${ex.repRangeMin}–${ex.repRangeMax}${ex.metricType === 'isometric_sec' ? ' s' : ' reps'} propres sans échec.`);
+      (!autoAdapt
+        ? 'Mode manuel — paramètres exacts de ta séance type.'
+        : ex.metricType === 'weighted_reps'
+          ? `Valider ${ex.repRangeMax} reps strictes (RPE ≤ 8,5) avant +${minInc} kg.`
+          : `Viser ${ex.repRangeMin}–${ex.repRangeMax}${ex.metricType === 'isometric_sec' ? ' s' : ' reps'} propres sans échec.`);
 
     const hasBeltPlates = equipmentProfile.availableEquipment.includes('dip_belt_plates');
 
@@ -868,10 +874,21 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
         targetRepsOrSec = blueprint.repsOrSecOverride ?? ex.repRangeMin;
         tempoTag = ex.category === 'weighted_dip' ? 'pause_bottom_1s' : 'pause_top_1s';
         progressionCue = `Sans ceinture de lest : exécution poids de corps en tempo/pause strict (${ex.repRangeMin}–${ex.repRangeMax} reps).`;
+      } else if (!autoAdapt) {
+        targetLoadKg = roundToIncrement(
+          blueprint.targetLoadKgOverride ??
+            past?.lastLoadKg ??
+            DEFAULT_WEIGHTED_LOAD_KG[ex.id] ??
+            0,
+          minInc,
+        );
+        targetRepsOrSec = blueprint.repsOrSecOverride ?? ex.repRangeMin;
       } else {
         const baseLoad = past
           ? past.lastLoadKg
-          : DEFAULT_WEIGHTED_LOAD_KG[ex.id] ?? 0;
+          : blueprint.targetLoadKgOverride !== undefined
+            ? roundToIncrement(blueprint.targetLoadKgOverride, minInc)
+            : DEFAULT_WEIGHTED_LOAD_KG[ex.id] ?? 0;
 
         if (past) {
           const prog = computeWeightedProgression({
@@ -914,6 +931,12 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
           progressionCue = `Bloc dévers récent (< 36 h) : tirage lesté protégé (-10 %).`;
         }
       }
+    } else if (!autoAdapt) {
+      targetRepsOrSec =
+        blueprint.repsOrSecOverride ??
+        (ex.metricType === 'isometric_sec'
+          ? Math.round((ex.repRangeMin + ex.repRangeMax) / 2)
+          : ex.repRangeMin);
     } else if (past) {
       const skillProg = computeSkillProgression({
         currentTargetSecOrReps: past.lastTargetRepsOrSec,
@@ -956,21 +979,23 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
     targetLoadKg = Math.max(0, Math.min(200, targetLoadKg));
     targetRepsOrSec = clampInt(targetRepsOrSec, 1, 300);
 
-    const baseWorkingCount = blueprint.setsOverride
-      ? blueprint.circuitMode === 'interval_30_10'
-        ? blueprint.circuitRounds ?? blueprint.setsOverride
-        : isDeload
-          ? Math.max(1, Math.round(blueprint.setsOverride * 0.6))
-          : mode === 'protection' && blueprint.section !== 'accessory_core_prehab'
-            ? Math.max(1, Math.round(blueprint.setsOverride * 0.75))
-            : blueprint.setsOverride
-      : adjustWorkingSetsCount(
-          ex,
-          blueprint.section,
-          profile.activeBlock,
-          mode,
-          isDeload,
-        );
+    const baseWorkingCount = !autoAdapt
+      ? blueprint.setsOverride ?? ex.defaultSets
+      : blueprint.setsOverride
+        ? blueprint.circuitMode === 'interval_30_10'
+          ? blueprint.circuitRounds ?? blueprint.setsOverride
+          : isDeload
+            ? Math.max(1, Math.round(blueprint.setsOverride * 0.6))
+            : mode === 'protection' && blueprint.section !== 'accessory_core_prehab'
+              ? Math.max(1, Math.round(blueprint.setsOverride * 0.75))
+              : blueprint.setsOverride
+        : adjustWorkingSetsCount(
+            ex,
+            blueprint.section,
+            profile.activeBlock,
+            mode,
+            isDeload,
+          );
     const workingCount = clampInt(baseWorkingCount, 1, 8);
 
     const sets: WorkoutSet[] = [];

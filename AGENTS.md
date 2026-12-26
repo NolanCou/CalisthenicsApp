@@ -24,7 +24,8 @@ Ce dépôt héberge **Apex Calisthenics**, une PWA mobile-first de suivi et de p
 │   │   ├── autoregulation.ts        # Check-in 10 s, impact bloc dévers, Traffic Light 4 sem., deload 5–6 sem.
 │   │   ├── substitution.ts          # Profils matériel, Mode Vacances, pool actif focus, Pin/Exclude, Swap
 │   │   ├── scheduler.ts             # Planificateur 7 jours sous contraintes + replanWeekAfterDayOverride
-│   │   ├── workout-generator.ts     # Génération séance (templates, circuits, finisher abdos) + mode Express
+│   │   ├── cycle.ts                 # Cycles flexibles N jours (3–28 j), validation & optimisation sous contraintes
+│   │   ├── workout-generator.ts     # Génération séance (templates, circuits, finisher abdos, auto/manuel) + mode Express
 │   │   ├── templates.ts             # 10 séances types par défaut + pool focus initial (32 exos actifs)
 │   │   ├── stats.ts                 # Statistiques cumulées, équivalents fun & jalons/badges
 │   │   └── index.ts                 # Exports publics propres du moteur
@@ -41,7 +42,7 @@ Ce dépôt héberge **Apex Calisthenics**, une PWA mobile-first de suivi et de p
 │   │   └── form-video-vault.ts      # Coffre IndexedDB local des 15 clips vidéo récents (comparateur ralenti)
 │   ├── components/                  # Composants tactiles modulaires (>= 48px)
 │   │   ├── workout/                 # Séance guidée, schémas SVG, bilan/notes exos, check-in, chronos iso & 30/10
-│   │   ├── planning/                # Semaine drag-and-drop, gestionnaire séances/pool focus, escalade, Bloc/Matos
+│   │   ├── planning/                # CyclePlanner (N jours drag-and-drop), gestionnaire séances/pool focus, escalade, Bloc/Matos
 │   │   ├── analytics/               # Stats & Fun, Objectifs, Courbes, Traffic Light, PRs, Labo Forme/Vidéos, Outils
 │   │   ├── coach/                   # Chat diff + Apply/Undo, analyseur vidéo, bilan cycle, coffre clé API
 │   │   └── ui/                      # Primitives accessibles (Dark / Soleil Clair)
@@ -69,3 +70,4 @@ Exécuter dans l'ordre avant tout commit / push :
 - **Sécurité des secrets** : ne jamais committer de clé API ni la passer en clair dans les variables publiques ou le frontend. Le client `@google/genai` tourne uniquement côté serveur dans `server/ai-coach.ts` et gère automatiquement les clés AI Studio & Vertex AI Express (`AQ.`).
 - **Auth & Firestore** : utiliser uniquement `signInWithPopup` + `GoogleAuthProvider` (jamais `signInWithRedirect` ni de fallback `localStorage`/guest pour les sauvegardes métier). Toute requête `onSnapshot`/`getDocs` doit filtrer par `where('ownerId', '==', user.uid)`.
 - **UX métier** : aucune mention du stack technique (nom de BDD, cloud ou framework) dans les textes visibles par l'utilisateur. Cibles tactiles ≥ 48 px, thème sombre sportif + mode clair plein soleil, zéro violet sur fond sombre.
+- **Anti-redondance (SSOT)** : avant d'ajouter un écran, un réglage, un état ou un fichier, vérifier s'il recouvre un élément existant ; ne garder que l'élément englobant ou fusionner en une seule source de vérité sans perte de données.
