@@ -3,11 +3,13 @@ import { ArrowRight, Award, BadgeCheck, Plus, ShieldCheck } from 'lucide-react';
 import { calculateRelativeStrengthPercent, getBestPersonalRecords } from '../../domain/index.js';
 import type { Exercise, PersonalRecord } from '../../domain/schemas.js';
 import { Badge, Button, Card, SectionHeader } from '../ui/Primitives.tsx';
+import { ExerciseSearchPicker } from '../ui/ExerciseSearchPicker.tsx';
 import { formatShortDate, formatWeightKg } from '../ui/domain-labels.ts';
 
 interface PrWallCardProps {
   records: PersonalRecord[];
   catalog: Exercise[];
+  activeExerciseIds?: string[];
   currentWeightKg: number;
   onAddPr: (entry: {
     exerciseId: string;
@@ -26,6 +28,7 @@ interface PrWallCardProps {
 export function PrWallCard({
   records,
   catalog,
+  activeExerciseIds,
   currentWeightKg,
   onAddPr,
   onOpenHistory,
@@ -89,32 +92,22 @@ export function PrWallCard({
           className="mb-4 space-y-3 rounded-2xl border p-3.5"
           style={{ backgroundColor: 'var(--surface-elevated)', borderColor: 'var(--border)' }}
         >
-          <select
-            id="pr-exercise-select"
+          <ExerciseSearchPicker
+            id="pr-exercise-picker"
+            label="Exercice"
+            exercises={catalog.filter(
+              (e) => e.category !== 'warmup_mobility' && e.category !== 'prehab',
+            )}
+            activeExerciseIds={activeExerciseIds}
             value={exerciseId}
-            onChange={(e) => {
-              const id = e.target.value;
+            onChange={(id) => {
               setExerciseId(id);
               const ex = catalog.find((c) => c.id === id);
               if (ex?.metricType === 'isometric_sec') setMetricType('hold_sec');
               else if (ex?.metricType === 'weighted_reps') setMetricType('1rm_kg');
               else setMetricType('reps');
             }}
-            className="min-h-[48px] w-full rounded-xl border px-3 text-sm"
-            style={{
-              backgroundColor: 'var(--surface)',
-              borderColor: 'var(--border)',
-              color: 'var(--ink)',
-            }}
-          >
-            {catalog
-              .filter((e) => e.category !== 'warmup_mobility' && e.category !== 'prehab')
-              .map((ex) => (
-                <option key={ex.id} value={ex.id}>
-                  {ex.name}
-                </option>
-              ))}
-          </select>
+          />
 
           <div className="grid grid-cols-2 gap-2">
             <select

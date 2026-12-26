@@ -196,24 +196,24 @@ export function computeAdaptiveVideoFramePlan(durationSec: number): AdaptiveVide
 
   let targetFrames: number;
   if (d <= 5) {
-    targetFrames = Math.min(14, Math.max(10, Math.round(d * 2.4)));
+    targetFrames = Math.min(18, Math.max(12, Math.round(d * 3.2)));
   } else if (d <= 15) {
-    targetFrames = Math.min(24, Math.max(14, Math.round(12 + (d - 5) * 1.2)));
+    targetFrames = Math.min(28, Math.max(18, Math.round(16 + (d - 5) * 1.2)));
   } else {
-    targetFrames = Math.min(36, Math.max(24, Math.round(24 + (d - 15) * 0.6)));
+    targetFrames = Math.min(36, Math.max(28, Math.round(28 + (d - 15) * 0.45)));
   }
 
   let maxEdgePx: number;
   let jpegQuality: number;
-  if (targetFrames <= 16) {
-    maxEdgePx = 800;
-    jpegQuality = 0.76;
-  } else if (targetFrames <= 24) {
-    maxEdgePx = 720;
-    jpegQuality = 0.72;
-  } else {
+  if (targetFrames <= 20) {
     maxEdgePx = 640;
-    jpegQuality = 0.68;
+    jpegQuality = 0.7;
+  } else if (targetFrames <= 28) {
+    maxEdgePx = 576;
+    jpegQuality = 0.66;
+  } else {
+    maxEdgePx = 512;
+    jpegQuality = 0.62;
   }
 
   return {
@@ -223,4 +223,61 @@ export function computeAdaptiveVideoFramePlan(durationSec: number): AdaptiveVide
     approxFps: Number((targetFrames / d).toFixed(2)),
   };
 }
+
+export function selectMotionRefinementTimestamps(
+  baseTimestamps: number[],
+  motionEnergies: number[],
+  extraCount: number,
+): number[] {
+  if (extraCount <= 0 || baseTimestamps.length < 2 || motionEnergies.length === 0) {
+    return [];
+  }
+
+  const intervalCount = Math.min(baseTimestamps.length - 1, motionEnergies.length);
+  const peakMotion = Math.max(0, ...motionEnergies.slice(0, intervalCount));
+
+  const scored: Array<{ midpoint: number; score: number }> = [];
+  for (let i = 0; i < intervalCount; i += 1) {
+    const t0 = baseTimestamps[i];
+    const t1 = baseTimestamps[i + 1];
+    if (t1 - t0 < 0.16) {
+      continue;
+    }
+
+    let score = motionEnergies[i];
+    if (
+      peakMotion > 0 &&
+      i > 0 &&
+      i < intervalCount - 1 &&
+      motionEnergies[i - 1] > motionEnergies[i] &&
+      motionEnergies[i + 1] > motionEnergies[i] &&
+      Math.max(motionEnergies[i - 1], motionEnergies[i + 1]) >= peakMotion * 0.25
+    ) {
+      score += peakMotion * 0.35;
+    }
+
+    scored.push({
+      midpoint: Number(((t0 + t1) / 2).toFixed(2)),
+      score,
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.midpoint - b.midpoint);
+
+  const existing = new Set(baseTimestamps.map((t) => Number(t.toFixed(2))));
+  const selected: number[] = [];
+  for (const item of scored) {
+    if (selected.length >= extraCount) {
+      break;
+    }
+    if (!existing.has(item.midpoint)) {
+      existing.add(item.midpoint);
+      selected.push(item.midpoint);
+    }
+  }
+
+  selected.sort((a, b) => a - b);
+  return selected;
+}
+
 

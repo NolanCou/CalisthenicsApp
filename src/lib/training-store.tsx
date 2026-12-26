@@ -98,6 +98,8 @@ import type {
 import {
   createDefaultTrainingManagerConfig,
   createDefaultWorkoutTemplates,
+  deriveTemplateShortName,
+  healStaleTemplateShortNames,
 } from '../domain/templates.js';
 import {
   generateWorkoutSession,
@@ -795,7 +797,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
               setTrainingConfig({
                 ...payload.config,
                 ownerId: nextUser.uid,
-                templates: mergedTemplates.slice(0, 20),
+                templates: healStaleTemplateShortNames(mergedTemplates, defaults).slice(0, 30),
               });
             }
           } catch {
@@ -2556,16 +2558,28 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
 
   const saveWorkoutTemplate = useCallback(
     async (template: WorkoutTemplate): Promise<boolean> => {
-      const exists = trainingConfig.templates.some((t) => t.id === template.id);
+      const normalizedTemplate: WorkoutTemplate = {
+        ...template,
+        name: template.name.trim() || 'Séance sans nom',
+        shortName: (
+          template.shortName.trim() || deriveTemplateShortName(template.name)
+        ).slice(0, 40),
+      };
+      const exists = trainingConfig.templates.some((t) => t.id === normalizedTemplate.id);
       const nextTemplates = exists
-        ? trainingConfig.templates.map((t) => (t.id === template.id ? template : t))
-        : [...trainingConfig.templates, template].slice(0, 30);
+        ? trainingConfig.templates.map((t) =>
+            t.id === normalizedTemplate.id ? normalizedTemplate : t,
+          )
+        : [...trainingConfig.templates, normalizedTemplate].slice(0, 30);
       const nextConfig: TrainingManagerConfig = {
         ...trainingConfig,
         templates: nextTemplates,
         updatedAt: new Date().toISOString(),
       };
-      return persistTrainingConfig(nextConfig, `Séance « ${template.shortName} » enregistrée.`);
+      return persistTrainingConfig(
+        nextConfig,
+        `Séance « ${normalizedTemplate.shortName} » enregistrée.`,
+      );
     },
     [persistTrainingConfig, trainingConfig],
   );

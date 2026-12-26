@@ -1515,7 +1515,7 @@ export const EXERCISE_CATALOG: Exercise[] = [
     defaultRestSec: 150,
     cleanRepChecklist: [
       'Anneaux serrés près du corps sur toute la trajectoire sans trembler',
-      'Profondeur stricte épaule au niveau ou légèrement sous le coude',
+      'Profondeur standard 90° (humérus parallèle au sol, épaule au niveau du coude)',
       'Verrouillage haut marqué avec rotation externe (pouces vers l’extérieur) 1 s',
     ],
     coachingTips: [
@@ -1548,7 +1548,7 @@ export const EXERCISE_CATALOG: Exercise[] = [
     repRangeMax: 6,
     defaultRestSec: 150,
     cleanRepChecklist: [
-      'Descente contrôlée jusqu’à épaule au niveau ou sous le coude (90°+)',
+      'Descente contrôlée jusqu’à 90° (humérus parallèle au sol, épaule au niveau du coude)',
       'Pause isométrique nette de 1 seconde en bas sans relâcher la tension',
       'Remontée droite et verrouillage complet en haut sans haussement d’épaules',
     ],
@@ -1583,7 +1583,7 @@ export const EXERCISE_CATALOG: Exercise[] = [
     defaultRestSec: 210,
     cleanRepChecklist: [
       'Départ bras tendus verrouillés, épaules basses et stables',
-      'Profondeur stricte validée : creux de l’épaule au niveau ou sous le coude',
+      'Profondeur standard 90° validée : haut du bras (humérus) parallèle au sol (angle du coude ≤ 90°, épaule au niveau du coude) — pas besoin de descendre plus bas',
       'Zéro rebond en bas, zéro flexion violente des genoux/kipping pour pousser',
       'Verrouillage complet des coudes au sommet avant la rep suivante',
     ],

@@ -154,9 +154,11 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await expect(durationInput).toHaveValue('55');
     await page.locator('#template-editor-sheet button[aria-label="Fermer"]').click();
 
-    // Edit Push #1: drag handle visible, add abs-lsit-floor, join existing Circuit Push (1 circuit box), save & verify instant sync in Entraînement
+    // Edit Push #1: rename to test auto shortName propagation, drag handle visible, add abs-lsit-floor, join existing Circuit Push (1 circuit box), save & verify instant sync in Entraînement
     await page.locator('#manager-edit-tpl-push-1').click();
     await expect(page.locator('#manager-block-drag-0')).toBeVisible();
+    await page.locator('#manager-edit-name-input').fill('Push Planche — Force & Volume');
+    await expect(page.locator('#manager-edit-shortname-input')).toHaveValue('Push Planche');
     await page.locator('#manager-add-block-btn').click();
     await page.locator('#manager-add-block-search').fill('L-Sit');
     await page.locator('#manager-add-block-opt-abs-lsit-floor').click();
@@ -173,8 +175,9 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
 
-    // Verify Push #1 edit synced immediately into Entraînement with 1 single Circuit Push box
+    // Verify Push #1 rename and edit synced immediately into Entraînement with 1 single Circuit Push box
     await page.locator('#nav-tab-workout').click();
+    await expect(page.locator('#workout-template-choice-tpl-push-1')).toContainText('Push Planche');
     await page.locator('#workout-template-choice-tpl-push-1').click();
     await expect(page.locator('#preview-circuit-circuit-push-1')).toBeVisible();
     await expect(page.locator('div[id^="preview-circuit-"]')).toHaveCount(1);
@@ -208,12 +211,19 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
 
-    // Tab 4: Coach IA & Réglages (redundant exercise preferences card removed)
+    // Tab 4: Coach IA & Réglages (searchable exercise picker + 90° official criteria + zero overflow)
     await page.locator('#nav-tab-coach').click();
     await expect(page.locator('h1')).toHaveCount(1);
     await page.locator('button', { hasText: /Vidéo/i }).first().click();
     await expect(page.locator('input[type="file"]')).toBeAttached();
+    await page.locator('#video-exercise-picker').click();
+    await page.locator('#video-exercise-picker-search').fill('dips');
+    await page.locator('#video-exercise-picker-opt-weighted-dip').click();
+    await expect(page.locator('#video-exercise-picker')).toContainText('Weighted Dip');
+    await page.locator('#video-criteria-toggle-btn').click();
+    await expect(page.locator('#video-criteria-card')).toContainText('90°');
     await expect(page.locator('#video-open-form-lab-btn')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
     await page.locator('button', { hasText: /Bilan|Réglages/i }).first().click();
     await expect(page.locator('input[type="password"]')).toBeVisible();
     await expect(page.locator('#exercise-preferences-card')).toHaveCount(0);

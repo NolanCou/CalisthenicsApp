@@ -24,6 +24,7 @@ import {
 } from '../../domain/cycle-progression.js';
 import {
   assignBlockToCircuit,
+  deriveTemplateShortName,
   getTemplateCircuits,
   reorderTemplateBlocks,
   updateCircuitGroupMetadata,
@@ -153,6 +154,7 @@ export function WorkoutManagerPanel({
   const [poolStatusFilter, setPoolStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [confirmReset, setConfirmReset] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [shortNameCustom, setShortNameCustom] = useState(false);
 
   const blockReorder = usePointerReorder({
     itemCount: editing?.blocks.length ?? 0,
@@ -173,6 +175,7 @@ export function WorkoutManagerPanel({
     const found = templates.find((t) => t.id === initialEditTemplateId);
     if (found) {
       setInnerTab('templates');
+      setShortNameCustom(false);
       setEditing({ ...found, blocks: found.blocks.map((b) => ({ ...b })) });
     }
     onConsumeInitialEditTemplateId?.();
@@ -225,6 +228,7 @@ export function WorkoutManagerPanel({
   function handleCreateCustom() {
     const now = new Date().toISOString();
     const id = `tpl-custom-${Date.now()}`;
+    setShortNameCustom(false);
     setEditing({
       id,
       name: 'Nouvelle séance perso',
@@ -256,6 +260,7 @@ export function WorkoutManagerPanel({
 
   function handleDuplicate(tpl: WorkoutTemplate) {
     const now = new Date().toISOString();
+    setShortNameCustom(false);
     setEditing({
       ...tpl,
       id: `tpl-custom-${Date.now()}`,
@@ -318,14 +323,21 @@ export function WorkoutManagerPanel({
     if (!editing) return;
     setBusy(true);
     try {
+      const finalName = editing.name.trim() || 'Séance sans nom';
+      const finalShortName = (
+        shortNameCustom && editing.shortName.trim()
+          ? editing.shortName.trim()
+          : deriveTemplateShortName(finalName)
+      ).slice(0, 40);
       const cleaned: WorkoutTemplate = {
         ...editing,
-        name: editing.name.trim() || 'Séance sans nom',
-        shortName: (editing.shortName.trim() || editing.name.trim() || 'Séance').slice(0, 40),
+        name: finalName,
+        shortName: finalShortName,
         updatedAt: new Date().toISOString(),
       };
       await onSaveTemplate(cleaned);
       setEditing(null);
+      setShortNameCustom(false);
     } finally {
       setBusy(false);
     }
@@ -472,7 +484,10 @@ export function WorkoutManagerPanel({
                     id={`manager-edit-${tpl.id}`}
                     variant="secondary"
                     className="px-2 text-xs"
-                    onClick={() => setEditing({ ...tpl, blocks: tpl.blocks.map((b) => ({ ...b })) })}
+                    onClick={() => {
+                      setShortNameCustom(false);
+                      setEditing({ ...tpl, blocks: tpl.blocks.map((b) => ({ ...b })) });
+                    }}
                   >
                     Modifier
                   </Button>
@@ -646,13 +661,31 @@ export function WorkoutManagerPanel({
           <div className="space-y-4">
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-[11px] font-bold" style={{ color: 'var(--muted)' }}>
+                <label
+                  htmlFor="manager-edit-name-input"
+                  className="mb-1 block text-[11px] font-bold"
+                  style={{ color: 'var(--muted)' }}
+                >
                   Nom de la séance
                 </label>
                 <input
+                  id="manager-edit-name-input"
                   type="text"
                   value={editing.name}
-                  onChange={(e) => setEditing({ ...editing, name: e.target.value.slice(0, 100) })}
+                  onChange={(e) => {
+                    const nextName = e.target.value.slice(0, 100);
+                    setEditing((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            name: nextName,
+                            ...(shortNameCustom
+                              ? {}
+                              : { shortName: deriveTemplateShortName(nextName) }),
+                          }
+                        : prev,
+                    );
+                  }}
                   className="min-h-[48px] w-full rounded-xl border px-3 text-xs font-bold"
                   style={{
                     backgroundColor: 'var(--surface-muted)',
@@ -661,7 +694,53 @@ export function WorkoutManagerPanel({
                   }}
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label
+                  htmlFor="manager-edit-shortname-input"
+                  className="mb-1 block text-[11px] font-bold"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  Nom court (onglets &amp; cycle)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="manager-edit-shortname-input"
+                    type="text"
+                    value={editing.shortName}
+                    onChange={(e) => {
+                      setShortNameCustom(true);
+                      setEditing({ ...editing, shortName: e.target.value.slice(0, 40) });
+                    }}
+                    className="min-h-[48px] w-full rounded-xl border px-3 text-xs font-bold"
+                    style={{
+                      backgroundColor: 'var(--surface-muted)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--ink)',
+                    }}
+                  />
+                  {shortNameCustom ? (
+                    <button
+                      id="manager-edit-shortname-auto-btn"
+                      type="button"
+                      onClick={() => {
+                        setShortNameCustom(false);
+                        setEditing((prev) =>
+                          prev ? { ...prev, shortName: deriveTemplateShortName(prev.name) } : prev,
+                        );
+                      }}
+                      className="min-h-[48px] shrink-0 rounded-xl border px-2.5 text-[11px] font-extrabold"
+                      style={{
+                        backgroundColor: 'var(--surface-elevated)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      Auto
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:col-span-2">
                 <div>
                   <label className="mb-1 block text-[11px] font-bold" style={{ color: 'var(--muted)' }}>
                     Catégorie

@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { GoogleGenAI, type Part } from '@google/genai';
 import { z } from 'zod';
 import {
   AiCoachResponseSchema,
   AiCycleReviewSchema,
   AiFormComparisonResultSchema,
+  AiProposedActionSchema,
   AiVideoAnalysisResultSchema,
   AthleteProfileSchema,
   ClimbingLogSchema,
@@ -33,9 +35,9 @@ export const GEMINI_MODEL_CANDIDATES = [
 
 export const GEMINI_VISION_MODEL_CANDIDATES = [
   'gemini-3.5-flash',
-  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
   'gemini-3-flash-preview',
+  'gemini-3.8-flash',
   'gemini-flash-latest',
 ] as const;
 
@@ -302,6 +304,73 @@ interface GeminiCallPayload {
   temperature?: number;
   models?: readonly string[];
   timeoutMs?: number;
+  totalTimeoutMs?: number;
+  maxOutputTokens?: number;
+}
+
+const AUTH_MODE_CACHE_TTL_MS = 30 * 60_000;
+const MODEL_COOLDOWN_TTL_MS = 90_000;
+const authModeCache = new Map<string, { viaVertex: boolean; expiresAt: number }>();
+const modelCooldownUntil = new Map<string, number>();
+
+function hashApiKeyFingerprint(trimmedKey: string): string {
+  return createHash('sha256').update(trimmedKey).digest('hex').slice(0, 16);
+}
+
+function getCachedAuthMode(keyHash: string): boolean | null {
+  const entry = authModeCache.get(keyHash);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    authModeCache.delete(keyHash);
+    return null;
+  }
+  return entry.viaVertex;
+}
+
+function setCachedAuthMode(keyHash: string, viaVertex: boolean): void {
+  authModeCache.set(keyHash, { viaVertex, expiresAt: Date.now() + AUTH_MODE_CACHE_TTL_MS });
+}
+
+function isModelCoolingDown(model: string, viaVertex: boolean, nowMs: number): boolean {
+  const key = `${viaVertex ? 'v' : 'a'}:${model}`;
+  const until = modelCooldownUntil.get(key);
+  if (!until) return false;
+  if (nowMs >= until) {
+    modelCooldownUntil.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function shouldCooldownModel(error: unknown): boolean {
+  const { message, status } = getErrorDetails(error);
+  const lower = message.toLowerCase();
+  return (
+    status === 429 ||
+    status === 503 ||
+    status === 504 ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('deadline') ||
+    lower.includes('overloaded') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('high demand') ||
+    lower.includes('unavailable')
+  );
+}
+
+function sortModelsByCooldown(models: readonly string[], viaVertex: boolean): string[] {
+  const nowMs = Date.now();
+  const ready: string[] = [];
+  const cooling: string[] = [];
+  for (const model of models) {
+    if (isModelCoolingDown(model, viaVertex, nowMs)) {
+      cooling.push(model);
+    } else {
+      ready.push(model);
+    }
+  }
+  return [...ready, ...cooling];
 }
 
 export async function callGeminiWithFallback(
@@ -309,9 +378,12 @@ export async function callGeminiWithFallback(
   payload: GeminiCallPayload,
 ): Promise<{ text: string; model: string; viaVertex: boolean }> {
   const trimmedKey = apiKey.trim();
+  const keyHash = hashApiKeyFingerprint(trimmedKey);
   const candidates = payload.models ?? GEMINI_MODEL_CANDIDATES;
-  const timeoutMs = payload.timeoutMs ?? 28_000;
-  const startVertex = detectKeyMode(trimmedKey) === 'vertex_express';
+  const totalTimeoutMs = payload.totalTimeoutMs ?? 45_000;
+  const deadlineMs = Date.now() + totalTimeoutMs;
+  const cachedVertex = getCachedAuthMode(keyHash);
+  const startVertex = cachedVertex ?? detectKeyMode(trimmedKey) === 'vertex_express';
 
   const attemptModes: Array<{ viaVertex: boolean; client: GoogleGenAI }> = [
     {
@@ -327,7 +399,20 @@ export async function callGeminiWithFallback(
 
   for (let modeIdx = 0; modeIdx < attemptModes.length; modeIdx += 1) {
     const mode = attemptModes[modeIdx];
-    for (const model of candidates) {
+    const orderedModels = sortModelsByCooldown(candidates, mode.viaVertex);
+
+    for (let mIdx = 0; mIdx < orderedModels.length; mIdx += 1) {
+      const model = orderedModels[mIdx];
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs < 4_000) {
+        lastError = lastError ?? new Error(`timeout after ${totalTimeoutMs}ms (deadline)`);
+        break;
+      }
+
+      const defaultPerAttemptMs =
+        model === candidates[0] ? (payload.timeoutMs ?? 24_000) : Math.min(payload.timeoutMs ?? 16_000, 16_000);
+      const attemptTimeoutMs = Math.max(4_000, Math.min(defaultPerAttemptMs, remainingMs));
+
       try {
         const response = await withTimeout(
           mode.client.models.generateContent({
@@ -337,15 +422,18 @@ export async function callGeminiWithFallback(
               systemInstruction: payload.systemInstruction,
               responseMimeType: 'application/json',
               temperature: payload.temperature ?? 0.2,
+              maxOutputTokens: payload.maxOutputTokens ?? 1600,
             },
           }),
-          timeoutMs,
+          attemptTimeoutMs,
           model,
         );
         const text = response.text?.trim();
         if (!text) {
           throw new Error('Réponse IA vide.');
         }
+        setCachedAuthMode(keyHash, mode.viaVertex);
+        modelCooldownUntil.delete(`${mode.viaVertex ? 'v' : 'a'}:${model}`);
         return { text, model, viaVertex: mode.viaVertex };
       } catch (error: unknown) {
         lastError = error;
@@ -356,6 +444,7 @@ export async function callGeminiWithFallback(
         if (!alternateModeQueued && shouldFallbackAuthMode(error)) {
           alternateModeQueued = true;
           const nextVertex = !mode.viaVertex;
+          setCachedAuthMode(keyHash, nextVertex);
           attemptModes.push({
             viaVertex: nextVertex,
             client: new GoogleGenAI(
@@ -363,6 +452,9 @@ export async function callGeminiWithFallback(
             ),
           });
           break;
+        }
+        if (shouldCooldownModel(error)) {
+          modelCooldownUntil.set(`${mode.viaVertex ? 'v' : 'a'}:${model}`, Date.now() + MODEL_COOLDOWN_TTL_MS);
         }
         if (shouldTryNextModel(error)) {
           continue;
@@ -464,7 +556,11 @@ export function normalizeVideoAnalysisCandidate(raw: unknown, fallbackExerciseId
       label: clipText(act.label, 140, 'Ajustement proposé'),
       diffSummary: clipText(act.diffSummary, 300, 'Ajustement technique proposé.'),
       payload: typeof act.payload === 'object' && act.payload !== null ? act.payload : {},
-    }));
+    }))
+    .flatMap((candidate) => {
+      const checked = AiProposedActionSchema.safeParse(candidate);
+      return checked.success ? [checked.data] : [];
+    });
 
   return {
     exerciseId: clipText(obj.exerciseId, 120, fallbackExerciseId),
@@ -501,16 +597,29 @@ async function callStructuredGemini<T>(
     firstErrorMsg = error instanceof Error ? error.message : String(error);
   }
 
-  const retryParts: Part[] = [
-    ...payload.parts,
-    {
-      text: `\n\nCORRECTION REQUISE : ta réponse précédente n'était pas valide (${firstErrorMsg}). Renvoie UNIQUEMENT un objet JSON strictement conforme au schéma demandé.`,
-    },
+  // Text-only JSON repair: never re-send heavy base64 images just to fix formatting.
+  const repairPrompt = [
+    'Corrige uniquement le JSON ci-dessous pour qu’il respecte strictement le schéma attendu.',
+    `Erreur détectée : ${firstErrorMsg}`,
+    'Conserve exactement le même verdict, les mêmes constats et les mêmes timestamps sans inventer de nouveaux faits.',
+    'Réponse brute à réparer :',
+    firstCall.text.slice(0, 6000),
+    '',
+    'Renvoie EXCLUSIVEMENT l’objet JSON corrigé, sans texte ni markdown autour.',
+  ].join('\n');
+
+  const repairModels = [
+    firstCall.model,
+    ...GEMINI_MODEL_CANDIDATES.filter((m) => m !== firstCall.model),
   ];
   const retryCall = await callGeminiWithFallback(apiKey, {
-    ...payload,
-    parts: retryParts,
-    temperature: 0.1,
+    systemInstruction: BASE_COACH_SYSTEM_PROMPT,
+    parts: [{ text: repairPrompt }],
+    temperature: 0.05,
+    models: repairModels,
+    timeoutMs: 14_000,
+    totalTimeoutMs: 20_000,
+    maxOutputTokens: payload.maxOutputTokens ?? 1600,
   });
   const retryParsed = extractJsonValue(retryCall.text);
   const retryNormalized = normalizer ? normalizer(retryParsed) : retryParsed;
@@ -518,49 +627,62 @@ async function callStructuredGemini<T>(
 }
 
 const CORE_CRITERION_RE =
-  /menton|barre|profondeur|épaule|coude|verrouill|dead.?hang|kip|élan|balanc|symétr|chicken|bras tendu|amplitude|rom/i;
+  /menton|barre|profondeur|90|parall|épaule|coude|verrouill|dead.?hang|kip|élan|balanc|symétr|chicken|bras tendu|amplitude|rom/i;
 
-function buildExerciseJudgingRubric(exerciseId: string): string {
+export function buildExerciseJudgingRubric(exerciseId: string): string {
   const id = exerciseId.toLowerCase();
   const globalRules = [
-    'RÈGLE ANTI-FAUX-POSITIF (JUGE DE COMPÉTITION STRICT) :',
-    '- Tu es un juge officiel de compétition Streetlifting / Calisthenics, exigeant et objectif.',
+    'RÈGLE ANTI-FAUX-POSITIF & RESPECT EXACT DES STANDARDS OFFICIELS (ISF v6.1 / FinalRep / WSWCF) :',
+    '- Tu es un juge officiel de compétition Streetlifting / Calisthenics : strict sur les vraies fautes, mais juste sur les seuils réglementaires (ne durcis PAS artificiellement un standard au-delà du règlement).',
     '- Ne valide JAMAIS "clean" par politesse ou par défaut.',
-    '- Si un critère est ambigu, flou, hors cadre, masqué par la barre/un poteau ou non prouvé visuellement sur les images clés → passed: false.',
+    '- Si un critère est ambigu, flou, hors cadre, masqué par la barre/un poteau ou non prouvé visuellement sur les images clés → passed: false (ou borderline si le point bas/haut tombe entre deux frames rapides).',
     '- Cite OBLIGATOIREMENT le numéro d’image et le timestamp exact (ex. "Frame #11 à 3.2s") dans chaque observation.',
   ];
 
-  if (id.includes('pullup') || id.includes('chinup')) {
+  if (id.includes('muscle-up') || id.startsWith('mu-')) {
     globalRules.push(
-      'SPÉCIFIQUE TRACTION / CHIN-UP :',
-      '- Repère exactement la ligne horizontale du BORD SUPÉRIEUR de la barre.',
-      '- La pointe inférieure du menton (bas de la mâchoire — PAS le front, PAS le nez, PAS le cou tendu artificiellement vers l’arrière) doit être NETTEMENT et VISIBLEMENT AU-DESSUS du bord supérieur de la barre sur au moins une frame.',
-      '- Si le menton reste sous la barre, juste au ras/derrière la barre, ou est incertain → passed: false et verdict: "no_rep".',
-      '- Vérifie aussi le départ dead-hang coudes verrouillés 180° et l’absence totale de kipping / fouetté des jambes / flexion des genoux.',
+      'SPÉCIFIQUE MUSCLE-UP (FinalRep / Calisthenics strict) :',
+      '- Départ dead-hang immobile coudes verrouillés 180°, prise pronation (semi-false grip toléré, pas de full false grip en streetlifting).',
+      '- Zéro kipping / fouetté des jambes / remontée brutale des genoux.',
+      '- Passage simultané et symétrique des deux coudes au-dessus de la barre (tout décalage / chicken wing → passed: false et verdict: "no_rep"). Léger contact poitrine/barre autorisé.',
+      '- Verrouillage complet des coudes (180°) au-dessus de la barre en contrôle.',
+    );
+  } else if (id.includes('pullup') || id.includes('chinup')) {
+    globalRules.push(
+      'SPÉCIFIQUE TRACTION / CHIN-UP (ISF v6.1 / FinalRep) :',
+      '- Départ dead-hang immobile coudes verrouillés à 180°, sans rebond élastique ni balancier.',
+      '- Repère la ligne horizontale du BORD SUPÉRIEUR de la barre : la pointe inférieure du menton (bas du menton — PAS le front, PAS le nez, PAS l’angle de la mâchoire) doit être NETTEMENT et VISIBLEMENT AU-DESSUS du bord supérieur de la barre. Un léger relèvement de tête est autorisé tant que le bas du menton dépasse clairement ce plan.',
+      '- Si le menton reste au ras ou sous la barre, ou est masqué/incertain → passed: false et verdict: "no_rep".',
+      '- Zéro kipping / fouetté des jambes / flexion soudaine des genoux.',
     );
   } else if (id.includes('dip')) {
     globalRules.push(
-      'SPÉCIFIQUE DIP :',
-      '- Verrouillage complet des coudes (180°) en haut ET en bas le creux de l’épaule doit descendre au niveau ou SOUS la pointe du coude (≤ 90°).',
-      '- Tout rebond élastique, kipping des jambes ou amplitude partielle → passed: false et verdict: "no_rep".',
+      'SPÉCIFIQUE DIP (STANDARD 90° / PARALLÈLE — Streetlifting & Calisthenics) :',
+      '- Verrouillage complet des coudes (180°) au départ ET à l’arrivée.',
+      '- Profondeur basse (standard 90° / parallèle) : VALIDE (passed: true) dès que le haut du bras (humérus) atteint l’horizontale / angle du coude ≤ 90° (ligne de l’épaule au niveau du coude ou légèrement en dessous ; bord arrière de l’épaule au niveau/sous le sommet du coude en compétition).',
+      '- IMPORTANT : NE JAMAIS exiger une descente excessive plus bas que 90°. Si le bras atteint clairement 90° / parallèle au sol, marque passed: true. Seules les répétitions clairement au-dessus de 90° (bras encore inclinés vers le haut) sont no_rep.',
+      '- Zéro kipping / fouetté des genoux, zéro rebond élastique non contrôlé, pas d’inversion descendante pendant la poussée.',
+      '- Échantillonnage rapide : si deux frames consécutives encadrent le point bas (juste avant et juste après 90°) sans figer l’instant exact, indique-le explicitement et privilégie "borderline" plutôt que d’inventer un manque de profondeur non prouvé.',
     );
-  } else if (id.includes('muscle-up') || id.startsWith('mu-')) {
+  } else if (id.startsWith('fl-') || id.includes('front-lever')) {
     globalRules.push(
-      'SPÉCIFIQUE MUSCLE-UP :',
-      '- Départ dead-hang immobile, zéro kipping ni remontée brutale des genoux vers la poitrine.',
-      '- Passage simultané et symétrique des deux coudes au-dessus de la barre (tout décalage / chicken wing → verdict: "no_rep") et verrouillage haut.',
+      'SPÉCIFIQUE FRONT LEVER (WSWCF / Statics) :',
+      '- Coudes verrouillés à 180° sur toutes les frames tenues (toute flexion visible → passed: false et verdict: "no_rep").',
+      '- Épaules dépressées/rétractées, ligne épaules–hanches (et chevilles si tendu) strictement horizontale parallèle au sol.',
+      '- Tenue statique contrôlée sans balancier (référence compétition ≥ 3 s).',
     );
   } else if (id.includes('planche') || id.includes('lean')) {
     globalRules.push(
-      'SPÉCIFIQUE PLANCHE / LEAN :',
+      'SPÉCIFIQUE PLANCHE / LEAN (WSWCF / Statics) :',
       '- Coudes verrouillés à 180° sur TOUTES les frames tenues (la moindre flexion visible → passed: false et verdict: "no_rep").',
-      '- Protraction scapulaire haute maintenue et hanches alignées à hauteur d’épaules.',
+      '- Protraction scapulaire haute, épaules avancées devant les poignets, dos/hanches horizontaux à hauteur d’épaules (Adv Tuck : dos plat, angle hanches ≥ 90°).',
+      '- Tenue statique contrôlée (référence compétition ≥ 3 s).',
     );
   } else if (id.includes('handstand') || id.startsWith('hs-') || id.includes('hspu') || id.includes('pike-pushup')) {
     globalRules.push(
       'SPÉCIFIQUE HANDSTAND / HSPU :',
-      '- Ouverture complète des épaules (oreilles encadrées par les biceps), bassin neutre sans dos banane.',
-      '- Verrouillage complet des coudes (180°) et amplitude contrôlée jusqu’au contact doux de la tête (HSPU/Pike).',
+      '- Ouverture complète des épaules (oreilles encadrées par les biceps), bassin neutre sans dos banane, coudes verrouillés à 180°.',
+      '- Pour HSPU / Pike : trajectoire en J contrôlée, contact doux du sommet du crâne sans rebond, retour complet verrouillé à 180° sans kipping ni poussée des pieds contre le mur.',
     );
   }
 
@@ -655,6 +777,9 @@ Format JSON EXACT attendu :
       parts,
       temperature: 0.05,
       models: GEMINI_VISION_MODEL_CANDIDATES,
+      timeoutMs: 24_000,
+      totalTimeoutMs: 62_000,
+      maxOutputTokens: 1600,
     },
     AiVideoAnalysisResultSchema,
     (raw) => normalizeVideoAnalysisCandidate(raw, input.exerciseId),
@@ -937,6 +1062,9 @@ Renvoie EXCLUSIVEMENT du JSON valide correspondant à ce format EXACT :
       parts,
       temperature: 0.15,
       models: GEMINI_VISION_MODEL_CANDIDATES,
+      timeoutMs: 22_000,
+      totalTimeoutMs: 55_000,
+      maxOutputTokens: 1600,
     },
     AiFormComparisonResultSchema,
   );

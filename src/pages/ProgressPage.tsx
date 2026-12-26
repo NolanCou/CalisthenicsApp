@@ -37,6 +37,7 @@ export function ProgressPage({
     lifetimeStats,
     aiHistory,
     catalog,
+    activeExerciseIds,
     getIdToken,
     updateProfile,
     addPersonalRecord,
@@ -88,6 +89,7 @@ export function ProgressPage({
         <PrWallCard
           records={personalRecords}
           catalog={catalog}
+          activeExerciseIds={activeExerciseIds}
           currentWeightKg={profile.currentWeightKg}
           onAddPr={async (entry) => {
             await addPersonalRecord(entry);
@@ -124,6 +126,7 @@ export function ProgressPage({
       {subTab === 'form' ? (
         <FormComparisonLab
           catalog={catalog}
+          activeExerciseIds={activeExerciseIds}
           aiHistory={aiHistory}
           isAuthenticated={isAuthenticated}
           getIdToken={getIdToken}

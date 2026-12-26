@@ -877,3 +877,49 @@ export function reorderTemplateBlocks(
   return next;
 }
 
+export function deriveTemplateShortName(name: string): string {
+  const cleaned = name.replace(/\s+/g, ' ').trim();
+  if (!cleaned) {
+    return 'Séance';
+  }
+  if (cleaned.length <= 24) {
+    return cleaned;
+  }
+  const splitParts = cleaned.split(/\s+(?:—|:|-)\s+/);
+  const firstSegment = splitParts[0]?.trim() ?? '';
+  if (firstSegment.length >= 3 && firstSegment.length <= 24) {
+    return firstSegment;
+  }
+  const slice = cleaned.slice(0, 23);
+  const lastSpace = slice.lastIndexOf(' ');
+  const trimmed = lastSpace >= 10 ? slice.slice(0, lastSpace) : slice;
+  return `${trimmed.trim()}…`.slice(0, 40);
+}
+
+export function healStaleTemplateShortNames(
+  templates: WorkoutTemplate[],
+  defaults: WorkoutTemplate[] = createDefaultWorkoutTemplates(),
+): WorkoutTemplate[] {
+  const defaultById = new Map(defaults.map((d) => [d.id, d]));
+  return templates.map((tpl) => {
+    const def = defaultById.get(tpl.id);
+    if (!def) {
+      return tpl;
+    }
+    const nameTrimmed = tpl.name.trim();
+    const shortTrimmed = tpl.shortName.trim();
+    if (
+      nameTrimmed !== def.name.trim() &&
+      shortTrimmed === def.shortName.trim() &&
+      !nameTrimmed.toLowerCase().startsWith(shortTrimmed.toLowerCase())
+    ) {
+      return {
+        ...tpl,
+        shortName: deriveTemplateShortName(nameTrimmed),
+      };
+    }
+    return tpl;
+  });
+}
+
+

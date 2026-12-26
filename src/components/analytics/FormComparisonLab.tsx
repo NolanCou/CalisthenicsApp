@@ -39,10 +39,12 @@ import {
 } from '../../lib/form-video-vault.ts';
 import { extractVideoKeyframes } from '../../lib/video-keyframes.ts';
 import { Badge, Button, Card, SectionHeader } from '../ui/Primitives.tsx';
+import { ExerciseSearchPicker } from '../ui/ExerciseSearchPicker.tsx';
 import { formatShortDate } from '../ui/domain-labels.ts';
 
 interface FormComparisonLabProps {
   catalog: Exercise[];
+  activeExerciseIds?: string[];
   aiHistory: AiHistoryEntry[];
   isAuthenticated: boolean;
   getIdToken: () => Promise<string | null>;
@@ -136,6 +138,7 @@ interface ScoreChartPoint {
 
 export function FormComparisonLab({
   catalog,
+  activeExerciseIds,
   aiHistory,
   isAuthenticated,
   getIdToken,
@@ -694,30 +697,14 @@ export function FormComparisonLab({
               </div>
 
               <div>
-                <label
-                  htmlFor="form-quick-exercise-select"
-                  className="mb-1 block text-xs font-bold"
-                  style={{ color: 'var(--ink-secondary)' }}
-                >
-                  Exercice
-                </label>
-                <select
-                  id="form-quick-exercise-select"
+                <ExerciseSearchPicker
+                  id="form-quick-exercise-picker"
+                  label="Exercice"
+                  exercises={trackableExercises}
+                  activeExerciseIds={activeExerciseIds}
                   value={quickExerciseId}
-                  onChange={(e) => setQuickExerciseId(e.target.value)}
-                  className="min-h-[48px] w-full rounded-xl border px-3 text-sm"
-                  style={{
-                    backgroundColor: 'var(--surface-muted)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--ink)',
-                  }}
-                >
-                  {trackableExercises.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setQuickExerciseId}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-2">

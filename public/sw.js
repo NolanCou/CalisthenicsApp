@@ -1,4 +1,4 @@
-const CACHE_NAME = 'apex-calisthenics-shell-v6';
+const CACHE_NAME = 'apex-calisthenics-shell-v7';
 const APP_SHELL_ASSETS = [
   '/',
   '/index.html',

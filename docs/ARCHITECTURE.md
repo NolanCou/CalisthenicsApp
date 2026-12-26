@@ -71,9 +71,9 @@ Le cœur fonctionnel repose sur 13 modules déterministes et testables isolémen
 
 Analyser directement des vidéos `.MOV` iPhone côté serveur pose des contraintes fortes de taille de requête, de latence et de coûts de stockage. L'architecture contourne ces limites par un découpage client/serveur :
 
-1. **Extraction locale adaptative** (`src/lib/video-keyframes.ts` & `computeAdaptiveVideoFramePlan`) : le navigateur lit la durée du clip et extrait automatiquement entre **10 et 36 images clés JPEG** (résolution et compression adaptées) via `<canvas>`, sans envoyer la vidéo brute vers le serveur.
+1. **Extraction locale adaptative en 2 passes** (`src/lib/video-keyframes.ts`, `computeAdaptiveVideoFramePlan` & `selectMotionRefinementTimestamps`) : le navigateur extrait **12 à 36 images clés JPEG** (`≤ 640 px`, budget *single-tile*) sur la fenêtre utile (avec cadrage optionnel début/fin), mesure l’énergie de mouvement sur grille `24×24` puis insère automatiquement les images supplémentaires sur les transitions rapides et les points d’inflexion (point bas d’un dip, passage au-dessus de la barre).
 2. **Coffre vidéo local** (`src/lib/form-video-vault.ts`) : les 15 clips les plus récents sont conservés localement dans **IndexedDB** (blob, miniatures, score et verdict) pour alimenter un comparateur visuel côte à côte au ralenti (`0,25×`, `0,5×`, `1×`) utilisable même hors réseau.
-3. **Résilience serveur** (`server/ai-coach.ts`) : routage automatique entre clé AI Studio et Vertex AI Express (`AQ.*`), priorité aux modèles vision rapides, timeout borné par tentative (`28 s`), repli multi-modèles en cas d'erreur transitoire (`500/502/504`, timeout ou erreur réseau) et normalisation tolérante des réponses JSON avant validation Zod stricte. Le juge technique s'appuie sur la checklist de l'exercice et référence les timestamps précis des images analysées.
+3. **Résilience serveur & standards officiels** (`server/ai-coach.ts`) : cache de mode d’authentification par empreinte SHA-256 (`30 min`), cooldown temporaire des modèles congestionnés (`90 s`), budget de délai global borné (`62 s` vidéo / `55 s` comparaison), plafond `maxOutputTokens`, réparation JSON **texte seul** sans renvoi des images, et barèmes alignés sur les règles officielles (**ISF v6.1 / FinalRep / WSWCF**, notamment dips valides à `90°` / humérus parallèle au sol).
 4. **Validation *Human-in-the-Loop* & dictée de séance** : toute proposition d'adaptation issue du coach conversationnel ou du bilan de cycle (incluant cycle, mode auto/manuel, blocs de séances et *Focus Pool*) est restituée sous forme de **diff structuré** soumis à validation explicite (`Appliquer / Annuler`). Une route dédiée (`POST /api/ai/parse-workout-log`) permet aussi de transformer un compte-rendu dicté/écrit en séance structurée avec détection automatique du type réellement effectué.
 
 ### 3.4. Persistance hybride, mode hors-ligne & sécurité
@@ -97,7 +97,7 @@ La fiabilité du dépôt repose sur une pyramide de vérifications exécutées l
 | Niveau | Outil | Périmètre |
 | --- | --- | --- |
 | Analyse statique | `tsc` (client + serveur) & ESLint | Typage strict, zéro `any`, audit des règles `firebase/firestore.rules` |
-| Tests unitaires | Vitest | **83 tests** couvrant le moteur métier pur (`src/domain/`) et le juge vidéo (`ai-judge.test.ts`) |
+| Tests unitaires | Vitest | **86 tests** couvrant le moteur métier pur (`src/domain/`) et le juge vidéo (`ai-judge.test.ts`) |
 | Tests E2E mobile | Playwright (`393×852`) | **4 scénarios** en viewport iPhone 15 Pro (navigation, cycles, gestionnaire, circuits, zéro overflow) |
 | Build & runtime | Vite + `tsc` serveur | Compilation `dist/` + `dist-server/` exécutée sur Node.js 22 (Cloud Run) |
 

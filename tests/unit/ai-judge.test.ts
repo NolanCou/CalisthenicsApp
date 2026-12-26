@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GEMINI_VISION_MODEL_CANDIDATES,
+  buildExerciseJudgingRubric,
   enforceStrictVideoVerdict,
   normalizeVideoAnalysisCandidate,
 } from '../../server/ai-coach.js';
@@ -109,12 +110,13 @@ describe('enforceStrictVideoVerdict', () => {
     expect(result.proposedActions).toHaveLength(1);
   });
 
-  it('prioritizes fast vision models (gemini-3.5-flash) ahead of slower alternatives', () => {
+  it('prioritizes gemini-3.5-flash first and fast gemini-3.5-flash-lite second ahead of slower/congested models', () => {
     expect(GEMINI_VISION_MODEL_CANDIDATES[0]).toBe('gemini-3.5-flash');
+    expect(GEMINI_VISION_MODEL_CANDIDATES[1]).toBe('gemini-3.5-flash-lite');
     expect(GEMINI_VISION_MODEL_CANDIDATES).not.toContain('gemini-3.5-pro');
   });
 
-  it('normalizes oversized fields and missing technical points/drills to satisfy schema', () => {
+  it('normalizes oversized fields, drops invalid proposedActions, and keeps valid outputs schema-compliant', () => {
     const normalized = normalizeVideoAnalysisCandidate(
       {
         verdict: 'CLEAN',
@@ -129,6 +131,15 @@ describe('enforceStrictVideoVerdict', () => {
         technicalPoints: ['Un seul point'],
         correctiveDrills: [],
         summary: 'C'.repeat(600),
+        proposedActions: [
+          {
+            id: 'bad-action',
+            type: 'invented_invalid_type',
+            label: 'Bad',
+            diffSummary: 'Should be dropped cleanly',
+            payload: {},
+          },
+        ],
       },
       'weighted-pullup',
     );
@@ -140,6 +151,19 @@ describe('enforceStrictVideoVerdict', () => {
       expect(parsed.data.correctiveDrills.length).toBeGreaterThanOrEqual(1);
       expect(parsed.data.summary.length).toBeLessThanOrEqual(500);
       expect(parsed.data.exerciseId).toBe('weighted-pullup');
+      expect(parsed.data.proposedActions).toEqual([]);
     }
+  });
+
+  it('enforces exact official Streetlifting 90° dip standard and Front Lever static rubric', () => {
+    const dipRubric = buildExerciseJudgingRubric('weighted-dip');
+    expect(dipRubric).toMatch(/90°/);
+    expect(dipRubric).toMatch(/humérus|parallèle/i);
+    expect(dipRubric).toMatch(/NE JAMAIS exiger/i);
+
+    const flRubric = buildExerciseJudgingRubric('fl-tuck-hold-bonus');
+    expect(flRubric).toMatch(/FRONT LEVER/i);
+    expect(flRubric).toMatch(/180°/);
+    expect(flRubric).toMatch(/horizontale/i);
   });
 });

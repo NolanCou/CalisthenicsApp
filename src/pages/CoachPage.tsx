@@ -120,6 +120,7 @@ export function CoachPage({
       {subTab === 'video' ? (
         <VideoAnalyzerPanel
           catalog={catalog}
+          activeExerciseIds={activeExerciseIds}
           preselectedExerciseId={preselectedVideoExerciseId}
           isAuthenticated={isAuthenticated}
           getIdToken={getIdToken}

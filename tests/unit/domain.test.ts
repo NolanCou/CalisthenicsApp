@@ -35,6 +35,7 @@ import {
   createDefaultWorkoutTemplates,
   createInitialCycleBaseline,
   deduplicateByCalendarDay,
+  deriveTemplateShortName,
   estimateStrict1RM,
   evaluateDeloadStatus,
   generateWarmupSets,
@@ -48,6 +49,7 @@ import {
   getSessionTitle,
   getTemplateCircuits,
   getWarmupZonesForSession,
+  healStaleTemplateShortNames,
   isExerciseCompatibleWithEquipment,
   moveCycleSlot,
   optimizeTrainingCycle,
@@ -60,6 +62,7 @@ import {
   resolveTodayFromCycle,
   revertToPreviousCycleBaseline,
   roundToIncrement,
+  selectMotionRefinementTimestamps,
   setTodayCycleDay,
   swapCycleSlots,
   swapScheduleDays,
@@ -1717,21 +1720,59 @@ describe('clean defaults, day deduplication, PR separation, phases & standardize
     }
   });
 
-  it('computes duration-adaptive video keyframe plans across short, medium, and long clips', () => {
+  it('computes single-tile duration-adaptive video keyframe plans across short, medium, and long clips', () => {
     const shortPlan = computeAdaptiveVideoFramePlan(3);
-    expect(shortPlan.targetFrames).toBeGreaterThanOrEqual(10);
-    expect(shortPlan.targetFrames).toBeLessThanOrEqual(14);
-    expect(shortPlan.maxEdgePx).toBe(800);
+    expect(shortPlan.targetFrames).toBeGreaterThanOrEqual(12);
+    expect(shortPlan.targetFrames).toBeLessThanOrEqual(18);
+    expect(shortPlan.maxEdgePx).toBe(640);
 
-    const medPlan = computeAdaptiveVideoFramePlan(12);
-    expect(medPlan.targetFrames).toBeGreaterThanOrEqual(14);
-    expect(medPlan.targetFrames).toBeLessThanOrEqual(24);
-    expect(medPlan.maxEdgePx).toBe(720);
+    const medPlan = computeAdaptiveVideoFramePlan(11);
+    expect(medPlan.targetFrames).toBe(23);
+    expect(medPlan.maxEdgePx).toBe(576);
 
     const longPlan = computeAdaptiveVideoFramePlan(35);
-    expect(longPlan.targetFrames).toBeGreaterThanOrEqual(24);
+    expect(longPlan.targetFrames).toBeGreaterThanOrEqual(28);
     expect(longPlan.targetFrames).toBeLessThanOrEqual(36);
-    expect(longPlan.maxEdgePx).toBe(640);
+    expect(longPlan.maxEdgePx).toBe(512);
+  });
+
+  it('selects midpoint timestamps on high-motion intervals and turnaround valleys while spacing >= 0.16s', () => {
+    const baseTs = [0.2, 0.8, 1.4, 2.0, 2.6, 3.2, 3.8, 4.4];
+    // High motion on [0.8..1.4] and [2.0..2.6], turnaround valley at [1.4..2.0] (bottom of dip / top of pull)
+    const energies = [2, 20, 4, 22, 3, 1, 0.5];
+    const extras = selectMotionRefinementTimestamps(baseTs, energies, 3);
+    expect(extras).toHaveLength(3);
+    expect(extras).toEqual([1.1, 1.7, 2.3]);
+
+    // Intervals narrower than 0.16s are skipped cleanly
+    const tightExtras = selectMotionRefinementTimestamps([0, 0.1, 0.2, 1.0], [50, 50, 10], 2);
+    expect(tightExtras).toEqual([0.6]);
+  });
+
+  it('derives clean shortNames and heals stale renamed default templates without clobbering custom names', () => {
+    expect(deriveTemplateShortName('Push #1 — HS, Planche & HSPU')).toBe('Push #1');
+    expect(deriveTemplateShortName('Push Planche — Force & Volume')).toBe('Push Planche');
+    expect(deriveTemplateShortName('Pull Lourd')).toBe('Pull Lourd');
+    expect(deriveTemplateShortName('Séance très longue personnalisée sans séparateur')).toMatch(/…$/);
+
+    const defaults = createDefaultWorkoutTemplates(NOW_ISO);
+    const pushDefault = defaults.find((t) => t.id === 'tpl-push-1')!;
+    const renamedWithStaleShort = {
+      ...pushDefault,
+      name: 'Push Planche — Force & Volume',
+      shortName: pushDefault.shortName, // stale 'Push #1'
+    };
+    const renamedWithCustomShort = {
+      ...pushDefault,
+      name: 'Push Planche — Force & Volume',
+      shortName: 'Mon Push', // intentional custom shortName
+    };
+
+    const healedStale = healStaleTemplateShortNames([renamedWithStaleShort], defaults);
+    expect(healedStale[0].shortName).toBe('Push Planche');
+
+    const keptCustom = healStaleTemplateShortNames([renamedWithCustomShort], defaults);
+    expect(keptCustom[0].shortName).toBe('Mon Push');
   });
 
   it('seeds 32 active focus exercises and 10 valid workout templates including exact Abs 30/10 circuit order', () => {
