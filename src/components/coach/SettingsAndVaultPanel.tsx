@@ -6,6 +6,7 @@ import {
   LogOut,
   Moon,
   Pin,
+  RotateCcw,
   Search,
   ShieldCheck,
   Sun,
@@ -35,6 +36,7 @@ interface SettingsAndVaultPanelProps {
   onSaveAiKey: (apiKey: string) => Promise<{ ok: boolean; error?: string }>;
   onUpdateProfile: (patch: Partial<AthleteProfile>) => Promise<void> | void;
   onSetPreference: (exerciseId: string, status: ExercisePreferenceStatus) => Promise<void> | void;
+  onResetTrainingHistory?: () => Promise<boolean> | Promise<void> | void;
   onToggleTheme: () => void;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -51,6 +53,7 @@ export function SettingsAndVaultPanel({
   onSaveAiKey,
   onUpdateProfile,
   onSetPreference,
+  onResetTrainingHistory,
   onToggleTheme,
   onSignIn,
   onSignOut,
@@ -67,6 +70,8 @@ export function SettingsAndVaultPanel({
 
   const [search, setSearch] = useState('');
   const [prefFilter, setPrefFilter] = useState<'all' | ExercisePreferenceStatus>('all');
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
 
   const prefMap = useMemo(() => {
     const map = new Map<string, ExercisePreferenceStatus>();
@@ -411,6 +416,60 @@ export function SettingsAndVaultPanel({
           ) : null}
         </div>
       </Card>
+
+      {onResetTrainingHistory ? (
+        <Card id="reset-training-history-card">
+          <SectionHeader
+            title="Remettre à zéro l’historique des séances"
+            subtitle="Supprime uniquement les séances, logs d’escalade et check-ins. Tes vidéos, ton mur des records, tes objectifs et ta clé privée sont conservés."
+            action={<RotateCcw size={18} style={{ color: 'var(--warn)' }} />}
+          />
+
+          {!confirmReset ? (
+            <Button
+              id="reset-history-start-btn"
+              variant="secondary"
+              fullWidth
+              onClick={() => setConfirmReset(true)}
+            >
+              <RotateCcw size={16} />
+              Repartir de zéro sur les séances
+            </Button>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold" style={{ color: 'var(--danger)' }}>
+                Confirmer la suppression des séances, logs bloc et check-ins ? (Records &amp; vidéos intacts)
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  id="reset-history-cancel-btn"
+                  variant="secondary"
+                  disabled={resetBusy}
+                  onClick={() => setConfirmReset(false)}
+                >
+                  Annuler
+                </Button>
+                <Button
+                  id="reset-history-confirm-btn"
+                  variant="danger"
+                  disabled={resetBusy}
+                  onClick={async () => {
+                    setResetBusy(true);
+                    try {
+                      await onResetTrainingHistory();
+                      setConfirmReset(false);
+                    } finally {
+                      setResetBusy(false);
+                    }
+                  }}
+                >
+                  {resetBusy ? 'Suppression...' : 'Confirmer'}
+                </Button>
+              </div>
+            </div>
+          )}
+        </Card>
+      ) : null}
     </div>
   );
 }

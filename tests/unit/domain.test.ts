@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EXERCISE_CATALOG, getExerciseById } from '../../src/data/exercises.js';
 import {
+  ExerciseSchema,
   STANDARD_PLATES_KG,
   WeeklyScheduleSchema,
   WorkoutSessionSchema,
@@ -19,12 +20,16 @@ import {
   createDefaultPersonalRecords,
   createDefaultTendonCheckins,
   createDefaultWeeklySchedule,
+  deduplicateByCalendarDay,
   estimateStrict1RM,
   evaluateDeloadStatus,
   generateWarmupSets,
   generateWeeklySchedule,
   generateWorkoutSession,
   getAlternativeExercises,
+  getBestPersonalRecords,
+  getPersonalRecordHistory,
+  getProgrammingPhase,
   getSessionTitle,
   isExerciseCompatibleWithEquipment,
   replanWeekAfterDayOverride,
@@ -1464,8 +1469,15 @@ describe('computeLifetimeStats', () => {
 
     const stats = computeLifetimeStats({
       sessions: [sampleSession],
-      climbingLogs: createDefaultClimbingLogs(),
-      tendonCheckins: createDefaultTendonCheckins(),
+      climbingLogs: [
+        makeClimbLog({ id: 'cl-1', loggedAt: '2026-12-18T19:00:00.000Z', durationMin: 120 }),
+        makeClimbLog({ id: 'cl-2', loggedAt: '2026-12-22T19:00:00.000Z', durationMin: 120 }),
+      ],
+      tendonCheckins: [
+        makeCheckin({ id: 'ch-1', loggedAt: '2026-12-18T10:00:00.000Z' }),
+        makeCheckin({ id: 'ch-2', loggedAt: '2026-12-22T10:00:00.000Z' }),
+        makeCheckin({ id: 'ch-3', loggedAt: '2026-12-22T14:00:00.000Z' }),
+      ],
       personalRecords: createDefaultPersonalRecords(),
       aiHistory: [
         {
@@ -1497,6 +1509,8 @@ describe('computeLifetimeStats', () => {
     expect(stats.funEquivalents).toHaveLength(4);
     expect(stats.milestones.length).toBeGreaterThanOrEqual(5);
     expect(stats.topExercises[0].exerciseId).toBe('weighted-pullup');
+    const checkinMilestone = stats.milestones.find((m) => m.id === 'badge-checkins-10')!;
+    expect(checkinMilestone.currentLabel).toBe('2 check-ins');
   });
 
   it('returns clean zero state with zero completed sessions', () => {
@@ -1515,6 +1529,162 @@ describe('computeLifetimeStats', () => {
     expect(stats.cleanRatePercent).toBe(0);
     expect(stats.weeklyStreakCount).toBe(0);
     expect(stats.funEquivalents).toHaveLength(4);
+  });
+});
+
+describe('clean defaults, day deduplication, PR separation, phases & standardized catalog', () => {
+  it('starts with empty climbing logs, empty check-ins, and weeksSinceDeload = 0', () => {
+    expect(createDefaultClimbingLogs()).toEqual([]);
+    expect(createDefaultTendonCheckins()).toEqual([]);
+    expect(createDefaultAthleteProfile().weeksSinceDeload).toBe(0);
+  });
+
+  it('deduplicates multiple check-ins on the same calendar day so no false 3-in-a-row alert triggers', () => {
+    const sameDay = [
+      makeCheckin({ id: 'c1', loggedAt: '2026-12-25T08:00:00.000Z', fingersForearms: 'yellow' }),
+      makeCheckin({ id: 'c2', loggedAt: '2026-12-25T09:00:00.000Z', fingersForearms: 'yellow' }),
+      makeCheckin({ id: 'c3', loggedAt: '2026-12-25T11:00:00.000Z', fingersForearms: 'yellow' }),
+    ];
+    expect(deduplicateByCalendarDay(sameDay)).toHaveLength(1);
+    expect(deduplicateByCalendarDay(sameDay)[0].id).toBe('c3');
+
+    const summary = computeTendonTrafficLight(sameDay, [], NOW_ISO);
+    expect(summary.zones.fingers_forearms.consecutiveYellowOrRed).toBe(1);
+    expect(summary.zones.fingers_forearms.alertTriggered).toBe(false);
+    expect(summary.zones.fingers_forearms.history).toHaveLength(1);
+  });
+
+  it('separates best records from historical records with delta progression', () => {
+    const records = [
+      {
+        id: 'pr-pull-old',
+        ownerId: 'preview-athlete',
+        exerciseId: 'weighted-pullup',
+        exerciseName: 'Weighted Pull-Up',
+        metricType: '1rm_kg' as const,
+        value: 35,
+        unit: 'kg' as const,
+        bodyweightAtPr: 67.5,
+        isStrict: true,
+        aiVideoVerified: false,
+        achievedAt: '2026-12-01T10:00:00.000Z',
+      },
+      {
+        id: 'pr-pull-new',
+        ownerId: 'preview-athlete',
+        exerciseId: 'weighted-pullup',
+        exerciseName: 'Weighted Pull-Up',
+        metricType: '1rm_kg' as const,
+        value: 37.5,
+        unit: 'kg' as const,
+        bodyweightAtPr: 67.5,
+        isStrict: true,
+        aiVideoVerified: true,
+        achievedAt: '2026-12-20T10:00:00.000Z',
+      },
+      {
+        id: 'pr-pull-kip',
+        ownerId: 'preview-athlete',
+        exerciseId: 'weighted-pullup',
+        exerciseName: 'Weighted Pull-Up',
+        metricType: '1rm_kg' as const,
+        value: 45,
+        unit: 'kg' as const,
+        bodyweightAtPr: 67.5,
+        isStrict: false,
+        aiVideoVerified: false,
+        achievedAt: '2026-12-21T10:00:00.000Z',
+      },
+    ];
+
+    const best = getBestPersonalRecords(records);
+    expect(best).toHaveLength(1);
+    expect(best[0].id).toBe('pr-pull-new');
+
+    const history = getPersonalRecordHistory(records);
+    expect(history).toHaveLength(3);
+    const currentEntry = history.find((entry) => entry.record.id === 'pr-pull-new')!;
+    expect(currentEntry.isCurrentBest).toBe(true);
+    expect(currentEntry.deltaFromPrevious).toBe(2.5);
+    const oldEntry = history.find((entry) => entry.record.id === 'pr-pull-old')!;
+    expect(oldEntry.isCurrentBest).toBe(false);
+  });
+
+  it('transitions programming phases and uses user baseline workouts in Phase 1 without main Front Lever', () => {
+    expect(getProgrammingPhase(0).phase).toBe('base_habit');
+    expect(getProgrammingPhase(9).phase).toBe('transition');
+    expect(getProgrammingPhase(18).phase).toBe('structured_progression');
+
+    const streetGym = getPreset('street_gym');
+    const profile = createDefaultAthleteProfile();
+
+    const pull = generateWorkoutSession({
+      id: 'p1-pull',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'pull_force_mu',
+      profile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+    expect(pull.exercises.some((e) => e.exerciseId === 'archer-pullup')).toBe(true);
+    expect(pull.exercises.some((e) => e.exerciseId === 'active-dead-hang')).toBe(true);
+    expect(pull.exercises.some((e) => e.section === 'bonus_fl')).toBe(false);
+
+    const push1 = generateWorkoutSession({
+      id: 'p1-push1',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'push_1_planche_hspu',
+      profile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+    expect(push1.exercises.some((e) => e.exerciseId === 'elevated-pike-pushup')).toBe(true);
+    expect(push1.exercises.some((e) => e.exerciseId === 'hs-back-to-wall')).toBe(true);
+
+    const push2 = generateWorkoutSession({
+      id: 'p1-push2',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-25',
+      sessionType: 'push_2_planche_dips',
+      profile,
+      equipmentProfile: streetGym,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+    });
+    expect(push2.exercises.some((e) => e.exerciseId === 'hs-tuck-hold')).toBe(true);
+    expect(push2.exercises.some((e) => e.exerciseId === 'hs-back-to-wall')).toBe(true);
+  });
+
+  it('validates all 61 catalog exercises have standardName, videoSearchQuery, and existing fallbacks', () => {
+    expect(EXERCISE_CATALOG).toHaveLength(61);
+    const idSet = new Set(EXERCISE_CATALOG.map((e) => e.id));
+    for (const ex of EXERCISE_CATALOG) {
+      expect(ExerciseSchema.parse(ex)).toBeTruthy();
+      expect(ex.standardName?.trim().length ?? 0).toBeGreaterThan(2);
+      expect(ex.videoSearchQuery?.trim().length ?? 0).toBeGreaterThan(5);
+      for (const fb of ex.fallbackExerciseIds) {
+        expect(idSet.has(fb)).toBe(true);
+      }
+      if (ex.noEquipmentAlternativeId) {
+        expect(idSet.has(ex.noEquipmentAlternativeId)).toBe(true);
+      }
+      if (ex.barOnlyAlternativeId) {
+        expect(idSet.has(ex.barOnlyAlternativeId)).toBe(true);
+      }
+    }
   });
 });
 

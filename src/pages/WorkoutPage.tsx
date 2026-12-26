@@ -27,6 +27,7 @@ import {
   applyExpressModeToSession,
   generateWarmupSets,
   generateWorkoutSession,
+  getProgrammingPhase,
   getSessionTitle,
   type ScheduleReplanChange,
   type TrainableSessionType,
@@ -651,6 +652,9 @@ export function WorkoutPage({
                       ? `Au lieu de ${SESSION_TYPE_LABELS[todayPlannedType].shortLabel}`
                       : `Prévu • ${BLOCK_LABELS[profile.activeBlock].shortLabel}`}
                   </Badge>
+                  <Badge tone="neutral">
+                    {getProgrammingPhase(workoutSessions.filter((s) => Boolean(s.completedAt)).length).label}
+                  </Badge>
                   {expressMode ? <Badge tone="skill">Express ~40 min</Badge> : null}
                 </div>
                 <h2 className="mt-2 text-xl font-extrabold tracking-tight" style={{ color: 'var(--ink)' }}>
@@ -660,6 +664,9 @@ export function WorkoutPage({
                       ? getSessionTitle(activeSessionType, profile.bonusModule)
                       : 'Repos prévu aujourd’hui'}
                 </h2>
+                <p className="mt-0.5 text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
+                  {getProgrammingPhase(workoutSessions.filter((s) => Boolean(s.completedAt)).length).subtitle}
+                </p>
                 {draftSession ? (
                   <p className="mt-1 text-xs font-medium" style={{ color: 'var(--muted)' }}>
                     {draftSession.exercises.length} exercices •{' '}
@@ -1387,7 +1394,7 @@ export function WorkoutPage({
         open={showAddSheet}
         onClose={() => setShowAddSheet(false)}
         title="Ajouter un exercice"
-        subtitle="Piocher librement dans les 55 exercices du catalogue."
+        subtitle={`Piocher librement dans les ${catalog.length} exercices du catalogue.`}
       >
         <div className="space-y-3">
           <div className="relative">

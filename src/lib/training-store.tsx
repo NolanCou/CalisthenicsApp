@@ -219,6 +219,7 @@ export interface TrainingContextValue {
     notes?: string,
   ) => Promise<boolean>;
   addPersonalRecord: (input: AddPersonalRecordInput) => Promise<boolean>;
+  resetTrainingHistory: () => Promise<boolean>;
   exportBackupJson: () => string;
   importBackupJson: (rawJson: string) => Promise<boolean>;
   getIdToken: () => Promise<string | null>;
@@ -242,8 +243,23 @@ function isTrainableSessionType(value: string): value is TrainableSessionType {
   return TRAINABLE_SESSION_TYPES.has(value as TrainableSessionType);
 }
 
+function getLocalDateKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function toRecordDateKey(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return iso.slice(0, 10);
+  }
+  return getLocalDateKey(parsed);
+}
+
 function getTodayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  return getLocalDateKey();
 }
 
 function getScheduleDayIndex(date: Date = new Date()): number {
@@ -687,6 +703,41 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
           return;
         }
 
+        // Fire-and-forget one-time server migration so offline launches never block onSnapshot.
+        void (async () => {
+          try {
+            const token = await nextUser.getIdToken();
+            const response = await fetch('/api/account/apply-migrations', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+              },
+            });
+            if (!response.ok || cancelled) {
+              return;
+            }
+            const payload = (await response.json()) as {
+              applied?: boolean;
+              deleted?: {
+                workoutSessions?: number;
+                climbingLogs?: number;
+                tendonCheckins?: number;
+              };
+            };
+            const deletedTotal =
+              (payload.deleted?.workoutSessions ?? 0) +
+              (payload.deleted?.climbingLogs ?? 0) +
+              (payload.deleted?.tendonCheckins ?? 0);
+            if (payload.applied === true && deletedTotal > 0 && !cancelled) {
+              showNotice(
+                'Historique des séances remis à zéro pour démarrer proprement (vidéos, records et réglages conservés).',
+              );
+            }
+          } catch {
+            // Offline or transient error: retry automatically on next sign-in/launch.
+          }
+        })();
+
         const uid = nextUser.uid;
         const onSnapError = (op: OperationType, pathLabel: string) => (err: unknown) => {
           console.error(`Sync error on ${pathLabel}:`, err);
@@ -855,7 +906,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
 
   const activeCheckin = useMemo<TendonCheckin | undefined>(() => {
     const todayIso = getTodayIsoDate();
-    return tendonCheckins.find((entry) => entry.loggedAt.slice(0, 10) === todayIso);
+    return tendonCheckins.find((entry) => toRecordDateKey(entry.loggedAt) === todayIso);
   }, [tendonCheckins]);
 
   const todaySession = useMemo<WorkoutSession | null>(() => {
@@ -1179,11 +1230,19 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     async (input: LogClimbingInput): Promise<boolean> => {
       const activeUser = await ensureSignedIn();
       if (!activeUser) return false;
-      const id = input.id ?? makeEntityId('climb');
+      const loggedAt = input.loggedAt ?? new Date().toISOString();
+      const dateKey = toRecordDateKey(loggedAt);
+      const id = input.id ?? `climb-${dateKey}`;
+      const sameDayDuplicates = climbingLogs.filter(
+        (item) => toRecordDateKey(item.loggedAt) === dateKey && item.id !== id,
+      );
+      const isUpdate =
+        climbingLogs.some((item) => item.id === id) || sameDayDuplicates.length > 0;
+
       const record: ClimbingLog = {
         id,
         ownerId: activeUser.uid,
-        loggedAt: input.loggedAt ?? new Date().toISOString(),
+        loggedAt,
         durationMin: input.durationMin,
         intensityRpe: input.intensityRpe,
         dominantStyle: input.dominantStyle,
@@ -1191,11 +1250,21 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         elbowsState: input.elbowsState,
         ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
       };
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
+        (batch) => {
+          batch.set(
+            doc(db, 'climbing_logs', scopedDocId(activeUser.uid, id)),
+            stripUndefined(record),
+          );
+        },
+      ];
+      for (const dup of sameDayDuplicates) {
+        ops.push((batch) => {
+          batch.delete(doc(db, 'climbing_logs', scopedDocId(activeUser.uid, dup.id)));
+        });
+      }
       try {
-        await setDoc(
-          doc(db, 'climbing_logs', scopedDocId(activeUser.uid, id)),
-          stripUndefined(record),
-        );
+        await commitInChunks(ops);
       } catch (error: unknown) {
         handleFirestoreError(
           error,
@@ -1203,23 +1272,37 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
           `climbing_logs/${scopedDocId(activeUser.uid, id)}`,
         );
       }
-      setClimbingLogs((prev) => sortDescByIso([record, ...prev.filter((i) => i.id !== id)], (i) => i.loggedAt));
+      setClimbingLogs((prev) =>
+        sortDescByIso(
+          [
+            record,
+            ...prev.filter((i) => i.id !== id && toRecordDateKey(i.loggedAt) !== dateKey),
+          ],
+          (i) => i.loggedAt,
+        ),
+      );
       showNotice(
-        input.dominantStyle === 'overhang_physical'
-          ? 'Bloc dévers enregistré — vigilance tirage activée.'
-          : 'Séance d’escalade enregistrée.',
+        isUpdate
+          ? 'Séance de bloc du jour mise à jour.'
+          : input.dominantStyle === 'overhang_physical'
+            ? 'Bloc dévers enregistré — vigilance tirage activée.'
+            : 'Séance d’escalade enregistrée.',
       );
       return true;
     },
-    [ensureSignedIn, showNotice],
+    [climbingLogs, ensureSignedIn, showNotice],
   );
 
   const logBodyweight = useCallback(
     async (weightKg: number, notes?: string): Promise<boolean> => {
       const activeUser = await ensureSignedIn();
       if (!activeUser) return false;
-      const id = makeEntityId('bw');
       const now = new Date().toISOString();
+      const dateKey = toRecordDateKey(now);
+      const id = `bw-${dateKey}`;
+      const sameDayDuplicates = bodyweightLogs.filter(
+        (item) => toRecordDateKey(item.loggedAt) === dateKey && item.id !== id,
+      );
       const record: BodyweightLog = {
         id,
         ownerId: activeUser.uid,
@@ -1227,11 +1310,21 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         weightKg,
         ...(notes?.trim() ? { notes: notes.trim() } : {}),
       };
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
+        (batch) => {
+          batch.set(
+            doc(db, 'bodyweight_logs', scopedDocId(activeUser.uid, id)),
+            stripUndefined(record),
+          );
+        },
+      ];
+      for (const dup of sameDayDuplicates) {
+        ops.push((batch) => {
+          batch.delete(doc(db, 'bodyweight_logs', scopedDocId(activeUser.uid, dup.id)));
+        });
+      }
       try {
-        await setDoc(
-          doc(db, 'bodyweight_logs', scopedDocId(activeUser.uid, id)),
-          stripUndefined(record),
-        );
+        await commitInChunks(ops);
       } catch (error: unknown) {
         handleFirestoreError(
           error,
@@ -1246,11 +1339,19 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         currentWeightKg: weightKg,
         updatedAt: now,
       });
-      setBodyweightLogs((prev) => sortDescByIso([record, ...prev], (i) => i.loggedAt));
+      setBodyweightLogs((prev) =>
+        sortDescByIso(
+          [
+            record,
+            ...prev.filter((i) => i.id !== id && toRecordDateKey(i.loggedAt) !== dateKey),
+          ],
+          (i) => i.loggedAt,
+        ),
+      );
       showNotice('Poids de corps enregistré.');
       return true;
     },
-    [ensureSignedIn, profile, showNotice, writeProfileInternal],
+    [bodyweightLogs, ensureSignedIn, profile, showNotice, writeProfileInternal],
   );
 
   const updateGoal = useCallback(
@@ -1292,8 +1393,15 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       const activeUser = await ensureSignedIn();
       if (!activeUser) return null;
       const now = new Date().toISOString();
+      const todayKey = toRecordDateKey(now);
       const computed = computeCheckinMode(input, climbingLogs, now);
-      const id = makeEntityId('checkin');
+      const id = `checkin-${todayKey}`;
+      const sameDayDuplicates = tendonCheckins.filter(
+        (item) => toRecordDateKey(item.loggedAt) === todayKey && item.id !== id,
+      );
+      const isUpdate =
+        tendonCheckins.some((item) => item.id === id) || sameDayDuplicates.length > 0;
+
       const record: TendonCheckin = {
         id,
         ownerId: activeUser.uid,
@@ -1306,11 +1414,21 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         computedMode: computed.computedMode,
         adjustmentSummary: computed.adjustmentSummary,
       };
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
+        (batch) => {
+          batch.set(
+            doc(db, 'tendon_checkins', scopedDocId(activeUser.uid, id)),
+            stripUndefined(record),
+          );
+        },
+      ];
+      for (const dup of sameDayDuplicates) {
+        ops.push((batch) => {
+          batch.delete(doc(db, 'tendon_checkins', scopedDocId(activeUser.uid, dup.id)));
+        });
+      }
       try {
-        await setDoc(
-          doc(db, 'tendon_checkins', scopedDocId(activeUser.uid, id)),
-          stripUndefined(record),
-        );
+        await commitInChunks(ops);
       } catch (error: unknown) {
         handleFirestoreError(
           error,
@@ -1318,11 +1436,23 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
           `tendon_checkins/${scopedDocId(activeUser.uid, id)}`,
         );
       }
-      setTendonCheckins((prev) => sortDescByIso([record, ...prev], (i) => i.loggedAt));
-      showNotice('Check-in enregistré — séance calibrée pour aujourd’hui.');
+      setTendonCheckins((prev) =>
+        sortDescByIso(
+          [
+            record,
+            ...prev.filter((i) => i.id !== id && toRecordDateKey(i.loggedAt) !== todayKey),
+          ],
+          (i) => i.loggedAt,
+        ),
+      );
+      showNotice(
+        isUpdate
+          ? 'Check-in du jour mis à jour — séance recalibrée.'
+          : 'Check-in enregistré — séance calibrée pour aujourd’hui.',
+      );
       return record;
     },
-    [climbingLogs, ensureSignedIn, showNotice],
+    [climbingLogs, ensureSignedIn, showNotice, tendonCheckins],
   );
 
   const setExercisePreference = useCallback(
@@ -1439,7 +1569,17 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     async (input: AddPersonalRecordInput): Promise<boolean> => {
       const activeUser = await ensureSignedIn();
       if (!activeUser) return false;
-      const id = makeEntityId('pr');
+      const achievedAt = input.achievedAt ?? new Date().toISOString();
+      const dateKey = toRecordDateKey(achievedAt);
+      const existingSame = personalRecords.find(
+        (pr) =>
+          toRecordDateKey(pr.achievedAt) === dateKey &&
+          pr.exerciseId === input.exerciseId &&
+          pr.metricType === input.metricType &&
+          pr.value === input.value &&
+          pr.isStrict === input.isStrict,
+      );
+      const id = existingSame?.id ?? makeEntityId('pr');
       const record: PersonalRecord = {
         id,
         ownerId: activeUser.uid,
@@ -1452,7 +1592,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         isStrict: input.isStrict,
         aiVideoVerified: input.aiVideoVerified,
         ...(input.aiAnalysisId ? { aiAnalysisId: input.aiAnalysisId } : {}),
-        achievedAt: input.achievedAt ?? new Date().toISOString(),
+        achievedAt,
         ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
       };
       try {
@@ -1467,12 +1607,68 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
           `personal_records/${scopedDocId(activeUser.uid, id)}`,
         );
       }
-      setPersonalRecords((prev) => sortDescByIso([record, ...prev], (r) => r.achievedAt));
-      showNotice('Nouveau record ajouté à ton mur des PR.');
+      setPersonalRecords((prev) =>
+        sortDescByIso([record, ...prev.filter((r) => r.id !== id)], (r) => r.achievedAt),
+      );
+      showNotice(
+        existingSame
+          ? 'Record du jour mis à jour.'
+          : 'Nouveau record ajouté à ton mur des PR.',
+      );
       return true;
     },
-    [ensureSignedIn, profile.currentWeightKg, showNotice],
+    [ensureSignedIn, personalRecords, profile.currentWeightKg, showNotice],
   );
+
+  const resetTrainingHistory = useCallback(async (): Promise<boolean> => {
+    const activeUser = await ensureSignedIn();
+    if (!activeUser) return false;
+    const uid = activeUser.uid;
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+    for (const s of workoutSessions) {
+      ops.push((batch) => {
+        batch.delete(doc(db, 'workout_sessions', scopedDocId(uid, s.id)));
+      });
+    }
+    for (const c of climbingLogs) {
+      ops.push((batch) => {
+        batch.delete(doc(db, 'climbing_logs', scopedDocId(uid, c.id)));
+      });
+    }
+    for (const ch of tendonCheckins) {
+      ops.push((batch) => {
+        batch.delete(doc(db, 'tendon_checkins', scopedDocId(uid, ch.id)));
+      });
+    }
+
+    const nextProfile: AthleteProfile = {
+      ...profile,
+      id: uid,
+      ownerId: uid,
+      weeksSinceDeload: 0,
+      deloadActive: false,
+      deloadSnoozedWeeks: 0,
+      updatedAt: new Date().toISOString(),
+    };
+    ops.push((batch) => {
+      batch.set(doc(db, 'athlete_profiles', uid), stripUndefined(nextProfile));
+    });
+
+    try {
+      await commitInChunks(ops);
+    } catch (error: unknown) {
+      handleFirestoreError(error, OperationType.DELETE, 'reset_training_history');
+    }
+
+    setWorkoutSessions([]);
+    setClimbingLogs([]);
+    setTendonCheckins([]);
+    setSessionSwaps({});
+    setProfile(nextProfile);
+    showNotice('Historique des séances remis à zéro (vidéos, records et réglages conservés).');
+    return true;
+  }, [climbingLogs, ensureSignedIn, profile, showNotice, tendonCheckins, workoutSessions]);
 
   const exportBackupJson = useCallback((): string => {
     return buildExportBackup({
@@ -2084,6 +2280,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     saveWorkoutSession,
     completeWorkoutSession,
     addPersonalRecord,
+    resetTrainingHistory,
     exportBackupJson,
     importBackupJson,
     getIdToken,

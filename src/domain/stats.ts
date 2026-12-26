@@ -364,7 +364,7 @@ export function computeLifetimeStats(params: {
       id: 'badge-checkins-10',
       title: 'Tendons blindés',
       description: 'Réaliser 10 check-ins de vigilance articulaire.',
-      current: tendonCheckins.length,
+      current: new Set(tendonCheckins.map((c) => c.loggedAt.slice(0, 10))).size,
       target: 10,
       unit: 'check-ins',
     }),
@@ -409,3 +409,90 @@ export function computeLifetimeStats(params: {
     milestones,
   };
 }
+
+const KEY_PR_DISCIPLINE_ORDER = [
+  'weighted-pullup',
+  'weighted-dip',
+  'adv-tuck-planche',
+  'freestanding-handstand',
+  'strict-muscle-up',
+] as const;
+
+export interface PersonalRecordHistoryEntry {
+  record: PersonalRecord;
+  isCurrentBest: boolean;
+  deltaFromPrevious?: number;
+  previousValue?: number;
+}
+
+function compareBestPrCandidate(a: PersonalRecord, b: PersonalRecord): number {
+  if (a.value !== b.value) return b.value - a.value;
+  if (a.aiVideoVerified !== b.aiVideoVerified) return a.aiVideoVerified ? -1 : 1;
+  return b.achievedAt.localeCompare(a.achievedAt);
+}
+
+export function getBestPersonalRecords(records: PersonalRecord[]): PersonalRecord[] {
+  const grouped = new Map<string, PersonalRecord[]>();
+  for (const pr of records) {
+    const key = `${pr.exerciseId}::${pr.metricType}`;
+    const list = grouped.get(key) ?? [];
+    list.push(pr);
+    grouped.set(key, list);
+  }
+
+  const bestList: PersonalRecord[] = [];
+  for (const group of grouped.values()) {
+    const strictOnly = group.filter((item) => item.isStrict);
+    const pool = strictOnly.length > 0 ? strictOnly : group;
+    const sorted = pool.slice().sort(compareBestPrCandidate);
+    if (sorted[0]) {
+      bestList.push(sorted[0]);
+    }
+  }
+
+  const rank = (exerciseId: string): number => {
+    const idx = KEY_PR_DISCIPLINE_ORDER.indexOf(
+      exerciseId as (typeof KEY_PR_DISCIPLINE_ORDER)[number],
+    );
+    return idx >= 0 ? idx : KEY_PR_DISCIPLINE_ORDER.length;
+  };
+
+  return bestList.sort((a, b) => {
+    const ra = rank(a.exerciseId);
+    const rb = rank(b.exerciseId);
+    if (ra !== rb) return ra - rb;
+    return b.achievedAt.localeCompare(a.achievedAt);
+  });
+}
+
+export function getPersonalRecordHistory(
+  records: PersonalRecord[],
+): PersonalRecordHistoryEntry[] {
+  const bestIds = new Set(getBestPersonalRecords(records).map((pr) => pr.id));
+  const grouped = new Map<string, PersonalRecord[]>();
+
+  for (const pr of records) {
+    const key = `${pr.exerciseId}::${pr.metricType}`;
+    const list = grouped.get(key) ?? [];
+    list.push(pr);
+    grouped.set(key, list);
+  }
+
+  const enriched: PersonalRecordHistoryEntry[] = [];
+  for (const group of grouped.values()) {
+    const chrono = group.slice().sort((a, b) => a.achievedAt.localeCompare(b.achievedAt));
+    for (let i = 0; i < chrono.length; i += 1) {
+      const current = chrono[i];
+      const prev = i > 0 ? chrono[i - 1] : undefined;
+      const delta = prev !== undefined ? round1(current.value - prev.value) : undefined;
+      enriched.push({
+        record: current,
+        isCurrentBest: bestIds.has(current.id),
+        ...(prev !== undefined ? { previousValue: prev.value, deltaFromPrevious: delta } : {}),
+      });
+    }
+  }
+
+  return enriched.sort((a, b) => b.record.achievedAt.localeCompare(a.record.achievedAt));
+}
+

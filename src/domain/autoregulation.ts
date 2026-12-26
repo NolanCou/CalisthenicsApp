@@ -193,6 +193,27 @@ function getCheckinStateForZone(checkin: TendonCheckin, zone: TendonZone): Traff
   }
 }
 
+export function deduplicateByCalendarDay<T extends { loggedAt: string }>(items: T[]): T[] {
+  const byDay = new Map<string, T>();
+  for (const item of items) {
+    const dayKey = item.loggedAt.slice(0, 10);
+    const existing = byDay.get(dayKey);
+    if (!existing) {
+      byDay.set(dayKey, item);
+    } else {
+      const existingMs = Date.parse(existing.loggedAt);
+      const itemMs = Date.parse(item.loggedAt);
+      if (
+        (Number.isNaN(existingMs) && !Number.isNaN(itemMs)) ||
+        (!Number.isNaN(itemMs) && itemMs >= existingMs)
+      ) {
+        byDay.set(dayKey, item);
+      }
+    }
+  }
+  return Array.from(byDay.values());
+}
+
 export function computeTendonTrafficLight(
   checkins: TendonCheckin[],
   climbingLogs: ClimbingLog[],
@@ -208,15 +229,19 @@ export function computeTendonTrafficLight(
     'fingers_forearms',
   ];
 
-  const validCheckins = checkins.filter((checkin) => {
-    const ms = Date.parse(checkin.loggedAt);
-    return !Number.isNaN(ms) && ms >= cutoffMs && ms <= nowMs;
-  });
+  const validCheckins = deduplicateByCalendarDay(
+    checkins.filter((checkin) => {
+      const ms = Date.parse(checkin.loggedAt);
+      return !Number.isNaN(ms) && ms >= cutoffMs && ms <= nowMs;
+    }),
+  );
 
-  const validClimbingLogs = climbingLogs.filter((log) => {
-    const ms = Date.parse(log.loggedAt);
-    return !Number.isNaN(ms) && ms >= cutoffMs && ms <= nowMs;
-  });
+  const validClimbingLogs = deduplicateByCalendarDay(
+    climbingLogs.filter((log) => {
+      const ms = Date.parse(log.loggedAt);
+      return !Number.isNaN(ms) && ms >= cutoffMs && ms <= nowMs;
+    }),
+  );
 
   const zones = {} as Record<TendonZone, ZoneTrafficSummary>;
   const activeAlerts: { zone: TendonZone; message: string }[] = [];

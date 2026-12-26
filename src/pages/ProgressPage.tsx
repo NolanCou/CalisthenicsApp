@@ -7,11 +7,12 @@ import { GoalProgressBars } from '../components/analytics/GoalProgressBars.tsx';
 import { StrengthCharts } from '../components/analytics/StrengthCharts.tsx';
 import { TendonTrafficLightGrid } from '../components/analytics/TendonTrafficLightGrid.tsx';
 import { PrWallCard } from '../components/analytics/PrWallCard.tsx';
+import { PrHistoryCard } from '../components/analytics/PrHistoryCard.tsx';
 import { FormComparisonLab } from '../components/analytics/FormComparisonLab.tsx';
 import { BeltPlateCalculator } from '../components/analytics/BeltPlateCalculator.tsx';
 import { BodyweightAndBackupCard } from '../components/analytics/BodyweightAndBackupCard.tsx';
 
-export type ProgressSubTab = 'stats' | 'perfs' | 'form' | 'tools';
+export type ProgressSubTab = 'stats' | 'records' | 'perfs' | 'form' | 'tools';
 
 interface ProgressPageProps {
   initialSubTab?: ProgressSubTab;
@@ -73,14 +74,27 @@ export function ProgressPage({
         value={subTab}
         onChange={handleTabChange}
         options={[
-          { value: 'stats', label: 'Stats & Fun' },
-          { value: 'perfs', label: 'Perfs' },
+          { value: 'stats', label: 'Stats' },
+          { value: 'records', label: 'Records' },
+          { value: 'perfs', label: 'Progrès' },
           { value: 'form', label: 'Forme' },
           { value: 'tools', label: 'Outils' },
         ]}
       />
 
       {subTab === 'stats' ? <LifetimeStatsCard lifetimeStats={lifetimeStats} /> : null}
+
+      {subTab === 'records' ? (
+        <PrWallCard
+          records={personalRecords}
+          catalog={catalog}
+          currentWeightKg={profile.currentWeightKg}
+          onAddPr={async (entry) => {
+            await addPersonalRecord(entry);
+          }}
+          onOpenHistory={() => handleTabChange('perfs')}
+        />
+      ) : null}
 
       {subTab === 'perfs' ? (
         <div className="space-y-4">
@@ -101,16 +115,9 @@ export function ProgressPage({
             bodyweightKg={profile.currentWeightKg}
           />
 
-          <TendonTrafficLightGrid checkins={tendonCheckins} tendonSummary={tendonSummary} />
+          <PrHistoryCard records={personalRecords} />
 
-          <PrWallCard
-            records={personalRecords}
-            catalog={catalog}
-            currentWeightKg={profile.currentWeightKg}
-            onAddPr={async (entry) => {
-              await addPersonalRecord(entry);
-            }}
-          />
+          <TendonTrafficLightGrid checkins={tendonCheckins} tendonSummary={tendonSummary} />
         </div>
       ) : null}
 

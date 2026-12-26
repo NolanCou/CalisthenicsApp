@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Exercise } from '../../domain/schemas.js';
 
 interface ExerciseDiagramProps {
@@ -5,51 +6,900 @@ interface ExerciseDiagramProps {
 }
 
 interface DiagramMeta {
+  title: string;
   alignmentCue: string;
   cleanCue: string;
-  svg: React.ReactNode;
+  svg: ReactNode;
 }
 
-function JointDot({ cx, cy, accent = false }: { cx: number; cy: number; accent?: boolean }) {
+function Floor({ y = 148, x1 = 16, x2 = 344 }: { y?: number; x1?: number; x2?: number }) {
   return (
-    <circle
-      cx={cx}
-      cy={cy}
-      r={accent ? 4.5 : 3.5}
-      fill={accent ? 'var(--accent)' : 'var(--skill)'}
-      stroke="var(--surface)"
-      strokeWidth={1.5}
+    <line
+      x1={x1}
+      y1={y}
+      x2={x2}
+      y2={y}
+      stroke="var(--border-strong)"
+      strokeWidth={2.5}
+      strokeLinecap="round"
     />
   );
 }
 
-function buildDiagram(exercise: Exercise): DiagramMeta {
+function Wall({ x, y1 = 16, y2 = 148 }: { x: number; y1?: number; y2?: number }) {
+  return (
+    <g>
+      <line
+        x1={x}
+        y1={y1}
+        x2={x}
+        y2={y2}
+        stroke="var(--border-strong)"
+        strokeWidth={4}
+        strokeLinecap="round"
+      />
+      <line
+        x1={x + 4}
+        y1={y1 + 6}
+        x2={x + 4}
+        y2={y2 - 4}
+        stroke="var(--muted)"
+        strokeWidth={1}
+        strokeDasharray="3 5"
+        opacity={0.45}
+      />
+    </g>
+  );
+}
+
+function PullupBar({ x1 = 36, x2 = 156, y = 32 }: { x1?: number; x2?: number; y?: number }) {
+  return (
+    <line
+      x1={x1}
+      y1={y}
+      x2={x2}
+      y2={y}
+      stroke="var(--muted)"
+      strokeWidth={5}
+      strokeLinecap="round"
+    />
+  );
+}
+
+function Parallettes({ x, y = 148, width = 34, height = 14 }: { x: number; y?: number; width?: number; height?: number }) {
+  return (
+    <path
+      d={`M${x} ${y} L${x} ${y - height} L${x + width} ${y - height} L${x + width} ${y}`}
+      fill="none"
+      stroke="var(--muted)"
+      strokeWidth={3.2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  );
+}
+
+function StepDivider() {
+  return (
+    <g>
+      <line
+        x1={180}
+        y1={16}
+        x2={180}
+        y2={156}
+        stroke="var(--border-strong)"
+        strokeWidth={1.2}
+        strokeDasharray="4 4"
+        opacity={0.7}
+      />
+      <circle cx={180} cy={84} r={9} fill="var(--surface)" stroke="var(--accent)" strokeWidth={1.5} />
+      <path
+        d="M177 84 L183 84 M180.5 81 L183.5 84 L180.5 87"
+        fill="none"
+        stroke="var(--accent)"
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </g>
+  );
+}
+
+function StepBadge({ x, y = 16, text, accent = false }: { x: number; y?: number; text: string; accent?: boolean }) {
+  return (
+    <text
+      x={x}
+      y={y}
+      textAnchor="middle"
+      fill={accent ? 'var(--accent)' : 'var(--muted)'}
+      fontSize={9.5}
+      fontWeight={800}
+      letterSpacing="0.04em"
+    >
+      {text}
+    </text>
+  );
+}
+
+function Limb({
+  x1,
+  y1,
+  x2,
+  y2,
+  thick = false,
+  muted = false,
+}: {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  thick?: boolean;
+  muted?: boolean;
+}) {
+  return (
+    <line
+      x1={x1}
+      y1={y1}
+      x2={x2}
+      y2={y2}
+      stroke={muted ? 'var(--muted)' : 'var(--ink)'}
+      strokeWidth={thick ? 6.5 : 4.2}
+      strokeLinecap="round"
+    />
+  );
+}
+
+function Head({ cx, cy, r = 7.5 }: { cx: number; cy: number; r?: number }) {
+  return (
+    <circle
+      cx={cx}
+      cy={cy}
+      r={r}
+      fill="var(--surface)"
+      stroke="var(--ink)"
+      strokeWidth={2.5}
+    />
+  );
+}
+
+function Joint({
+  cx,
+  cy,
+  tone = 'skill',
+  r = 3.6,
+}: {
+  cx: number;
+  cy: number;
+  tone?: 'accent' | 'skill' | 'ok' | 'warn';
+  r?: number;
+}) {
+  const fill =
+    tone === 'accent'
+      ? 'var(--accent)'
+      : tone === 'ok'
+        ? 'var(--ok)'
+        : tone === 'warn'
+          ? 'var(--warn)'
+          : 'var(--skill)';
+  return <circle cx={cx} cy={cy} r={r} fill={fill} stroke="var(--surface)" strokeWidth={1.4} />;
+}
+
+function Label({
+  x,
+  y,
+  text,
+  tone = 'accent',
+  anchor = 'middle',
+  size = 9,
+}: {
+  x: number;
+  y: number;
+  text: string;
+  tone?: 'accent' | 'skill' | 'ok' | 'warn' | 'muted';
+  anchor?: 'start' | 'middle' | 'end';
+  size?: number;
+}) {
+  const color =
+    tone === 'accent'
+      ? 'var(--accent)'
+      : tone === 'skill'
+        ? 'var(--skill)'
+        : tone === 'ok'
+          ? 'var(--ok)'
+          : tone === 'warn'
+            ? 'var(--warn)'
+            : 'var(--muted)';
+  return (
+    <text x={x} y={y} textAnchor={anchor} fill={color} fontSize={size} fontWeight={800}>
+      {text}
+    </text>
+  );
+}
+
+function BeltWeight({ cx, y }: { cx: number; y: number }) {
+  return (
+    <g>
+      <line x1={cx} y1={y - 10} x2={cx} y2={y} stroke="var(--accent)" strokeWidth={2} />
+      <rect
+        x={cx - 11}
+        y={y}
+        width={22}
+        height={16}
+        rx={4}
+        fill="var(--accent-soft)"
+        stroke="var(--accent)"
+        strokeWidth={1.8}
+      />
+      <circle cx={cx} cy={y + 8} r={2.2} fill="var(--accent)" />
+    </g>
+  );
+}
+
+function buildSpecificDiagram(id: string): DiagramMeta | null {
+  // =========================================================================
+  // WARMUP & MOBILITY (6)
+  // =========================================================================
+  if (id === 'warmup-wrist-prep') {
+    return {
+      title: 'Mobilité poignets en quadrupédie',
+      alignmentCue: 'Paumes collées, base de l’index ancrée, coudes tendus',
+      cleanCue: 'Inclinaisons progressives avant / arrière puis dos des mains',
+      svg: (
+        <>
+          <Floor y={142} />
+          <StepDivider />
+          <StepBadge x={90} text="1. PAUMES À PLAT" />
+          {/* Kneeling forward lean */}
+          <Limb x1={38} y1={138} x2={68} y2={138} />
+          <Limb x1={68} y1={138} x2={72} y2={104} />
+          <Limb x1={72} y1={104} x2={122} y2={100} thick />
+          <Limb x1={122} y1={100} x2={132} y2={140} />
+          <Head cx={136} cy={88} r={6.5} />
+          <path d="M108 82 L134 82 M129 78 L134 82 L129 86" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={118} y={74} text="Lean doux" tone="accent" />
+          <Joint cx={132} cy={140} tone="accent" r={4.5} />
+          <Joint cx={122} cy={100} tone="skill" />
+
+          <StepBadge x={270} text="2. DOS DES MAINS" accent />
+          <Limb x1={212} y1={138} x2={242} y2={138} />
+          <Limb x1={242} y1={138} x2={246} y2={104} />
+          <Limb x1={246} y1={104} x2={292} y2={102} thick />
+          <Limb x1={292} y1={102} x2={290} y2={140} />
+          <Head cx={308} cy={90} r={6.5} />
+          <path d="M276 140 L294 140" stroke="var(--warn)" strokeWidth={3.5} strokeLinecap="round" />
+          <Label x={278} y={160} text="Bras tendus · 0 douleur" tone="ok" />
+          <Joint cx={290} cy={140} tone="warn" r={4.5} />
+          <Joint cx={292} cy={102} tone="skill" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'warmup-scap-cars-band') {
+    return {
+      title: 'Pull-Aparts & Dislocates élastique',
+      alignmentCue: 'Coudes tendus, côtes fermées, épaules basses',
+      cleanCue: 'Pause 1 s omoplates serrées en fin de geste',
+      svg: (
+        <>
+          <StepDivider />
+          <StepBadge x={90} text="1. PULL-APART" />
+          {/* Front view person */}
+          <Head cx={90} cy={46} r={8} />
+          <Limb x1={90} y1={56} x2={90} y2={108} thick />
+          <Limb x1={90} y1={108} x2={76} y2={146} />
+          <Limb x1={90} y1={108} x2={104} y2={146} />
+          {/* Arms stretched wide */}
+          <Limb x1={90} y1={68} x2={42} y2={68} />
+          <Limb x1={90} y1={68} x2={138} y2={68} />
+          {/* Band */}
+          <line x1={42} y1={68} x2={138} y2={68} stroke="var(--accent)" strokeWidth={3} strokeDasharray="5 3" />
+          <path d="M62 84 L38 84 M43 80 L38 84 L43 88 M118 84 L142 84 M137 80 L142 84 L137 88" fill="none" stroke="var(--skill)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={90} y={162} text="Écarter bras tendus" tone="skill" />
+          <Joint cx={42} cy={68} tone="accent" />
+          <Joint cx={138} cy={68} tone="accent" />
+
+          <StepBadge x={270} text="2. DISLOCATE" accent />
+          <Head cx={270} cy={52} r={8} />
+          <Limb x1={270} y1={62} x2={270} y2={112} thick />
+          <Limb x1={270} y1={112} x2={256} y2={146} />
+          <Limb x1={270} y1={112} x2={284} y2={146} />
+          <Limb x1={270} y1={72} x2={232} y2={38} />
+          <Limb x1={270} y1={72} x2={308} y2={38} />
+          <line x1={232} y1={38} x2={308} y2={38} stroke="var(--accent)" strokeWidth={3} strokeDasharray="5 3" />
+          <path d="M226 58 Q270 10 314 58" fill="none" stroke="var(--ok)" strokeWidth={1.6} strokeDasharray="3 3" />
+          <Label x={270} y={162} text="Arc lent avant ↔ arrière" tone="ok" />
+          <Joint cx={232} cy={38} tone="accent" />
+          <Joint cx={308} cy={38} tone="accent" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'warmup-scap-cars-floor') {
+    return {
+      title: 'Scapular Push-Ups au sol',
+      alignmentCue: 'Bras strictement tendus 180°, bassin neutre',
+      cleanCue: 'Seules les omoplates bougent : serrer → repousser fort',
+      svg: (
+        <>
+          <Floor y={140} />
+          <StepDivider />
+          <StepBadge x={90} text="1. RÉTRACTION" />
+          <Limb x1={30} y1={138} x2={118} y2={106} thick />
+          <Limb x1={118} y1={106} x2={122} y2={138} />
+          <Head cx={136} cy={98} r={6.5} />
+          <path d="M114 78 L114 96 M110 91 L114 96 L118 91" fill="none" stroke="var(--warn)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={90} y={70} text="Omoplates pincées" tone="warn" />
+          <Joint cx={118} cy={106} tone="warn" r={4.2} />
+          <Joint cx={122} cy={138} tone="skill" />
+
+          <StepBadge x={270} text="2. PROTRACTION" accent />
+          <Limb x1={210} y1={138} x2={298} y2={92} thick />
+          <path d="M268 106 Q292 80 308 98" fill="none" stroke="var(--accent)" strokeWidth={2.5} strokeLinecap="round" />
+          <Limb x1={298} y1={94} x2={302} y2={138} />
+          <Head cx={318} cy={92} r={6.5} />
+          <path d="M294 74 L294 56 M290 61 L294 56 L298 61" fill="none" stroke="var(--ok)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={270} y={50} text="Dos arrondi haut · 180°" tone="ok" />
+          <Joint cx={298} cy={94} tone="ok" r={4.5} />
+          <Joint cx={302} cy={138} tone="skill" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'warmup-thoracic-shoulder-opener') {
+    return {
+      title: "Butcher's Block — Ouverture thorax & épaules",
+      alignmentCue: 'Coudes posés sur banc/box, mains neutres, côtes rentrées',
+      cleanCue: 'Poitrine descend doucement sans cambrer les lombaires',
+      svg: (
+        <>
+          <Floor y={146} />
+          {/* Elevated bench/box */}
+          <rect x={216} y={96} width={76} height={50} rx={5} fill="var(--surface-elevated)" stroke="var(--border-strong)" strokeWidth={2.2} />
+          <Label x={254} y={125} text="Box / Banc" tone="muted" size={8.5} />
+          {/* Kneeling athlete */}
+          <Limb x1={74} y1={142} x2={122} y2={142} />
+          <Limb x1={122} y1={142} x2={126} y2={98} />
+          {/* Torso dropping slightly */}
+          <Limb x1={126} y1={98} x2={198} y2={106} thick />
+          {/* Upper arms + forearms on bench */}
+          <Limb x1={198} y1={106} x2={236} y2={94} />
+          <Limb x1={236} y1={94} x2={228} y2={62} />
+          <Head cx={194} cy={120} r={7} />
+          {/* Opening arrow down */}
+          <path d="M168 62 L168 92 M163 86 L168 92 L173 86" fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={168} y={54} text="Ouvrir la poitrine" tone="accent" />
+          <Label x={106} y={84} text="Côtes rentrées" tone="skill" />
+          <Label x={262} y={56} text="Coudes calés" tone="ok" />
+          <Joint cx={126} cy={98} tone="skill" />
+          <Joint cx={198} cy={106} tone="accent" r={4.5} />
+          <Joint cx={236} cy={94} tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'warmup-elbow-bicep-glide') {
+    return {
+      title: 'Glissement tendineux coude / biceps',
+      alignmentCue: 'Rotation douce paume haut ↔ paume bas, coude fluide',
+      cleanCue: 'Extension contrôlée sans à-coup avant planche & tirage',
+      svg: (
+        <>
+          <StepDivider />
+          <StepBadge x={90} text="1. FLEXION / PRONATION" />
+          <Limb x1={52} y1={58} x2={72} y2={112} thick />
+          <Limb x1={72} y1={112} x2={122} y2={76} />
+          <path d="M108 62 A18 18 0 0 1 136 82" fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeLinecap="round" />
+          <path d="M132 76 L136 83 L129 84" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={90} y={146} text="Rotation poignet / avant-bras" tone="skill" />
+          <Joint cx={72} cy={112} tone="accent" r={4.8} />
+          <Joint cx={122} cy={76} tone="skill" />
+
+          <StepBadge x={270} text="2. EXTENSION 180°" accent />
+          <Limb x1={216} y1={78} x2={270} y2={78} thick />
+          <Limb x1={270} y1={78} x2={326} y2={78} />
+          <line x1={216} y1={78} x2={326} y2={78} stroke="var(--ok)" strokeWidth={1.3} strokeDasharray="3 4" opacity={0.6} />
+          <Label x={270} y={60} text="Ligne tendineuse 180°" tone="ok" />
+          <Label x={270} y={114} text="Paume face avant / supination" tone="accent" />
+          <Label x={270} y={146} text="Maintenir 5 s très doux" tone="muted" />
+          <Joint cx={270} cy={78} tone="ok" r={4.8} />
+          <Joint cx={326} cy={78} tone="accent" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'warmup-straddle-pancake') {
+    return {
+      title: 'Seated Pancake Stretch',
+      alignmentCue: 'Jambes écartées tendues, rotules vers le plafond',
+      cleanCue: 'Bascule du bassin par les hanches (dos droit, pas rond)',
+      svg: (
+        <>
+          <Floor y={146} />
+          {/* V legs spread */}
+          <Limb x1={180} y1={134} x2={72} y2={106} />
+          <Limb x1={180} y1={134} x2={288} y2={106} />
+          {/* Straight torso leaning forward (side/3-4 hint) */}
+          <Limb x1={180} y1={134} x2={180} y2={66} thick />
+          {/* Hands reaching far forward */}
+          <Limb x1={180} y1={76} x2={132} y2={46} />
+          <Limb x1={180} y1={76} x2={228} y2={46} />
+          <Head cx={180} cy={48} r={7.5} />
+          <path d="M180 116 L180 132 M175 127 L180 132 L185 127" fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={92} y={88} text="Genoux verrouillés" tone="skill" />
+          <Label x={272} y={88} text="Rotules ↑" tone="skill" />
+          <Label x={180} y={24} text="Bascule bassin · Dos long" tone="accent" />
+          <Joint cx={180} cy={134} tone="accent" r={4.5} />
+          <Joint cx={72} cy={106} tone="skill" />
+          <Joint cx={288} cy={106} tone="skill" />
+        </>
+      ),
+    };
+  }
+
+  // =========================================================================
+  // PREHAB (4)
+  // =========================================================================
+  if (id === 'prehab-finger-glide-extensors') {
+    return {
+      title: 'Tendon Glides doigts & extenseurs',
+      alignmentCue: 'Enchaînement fluide sans pincement sur les poulies',
+      cleanCue: 'Droite → Crochet → Poing plat → Ouverture élastique',
+      svg: (
+        <>
+          <StepBadge x={52} y={28} text="1. DROITE" />
+          <rect x={38} y={86} width={28} height={36} rx={6} fill="var(--surface-elevated)" stroke="var(--ink)" strokeWidth={2.2} />
+          <Limb x1={42} y1={86} x2={42} y2={46} />
+          <Limb x1={52} y1={86} x2={52} y2={42} />
+          <Limb x1={62} y1={86} x2={62} y2={48} />
+
+          <StepBadge x={138} y={28} text="2. CROCHET" />
+          <rect x={124} y={86} width={28} height={36} rx={6} fill="var(--surface-elevated)" stroke="var(--ink)" strokeWidth={2.2} />
+          <path d="M128 86 L128 60 L144 66" fill="none" stroke="var(--ink)" strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M138 86 L138 56 L154 62" fill="none" stroke="var(--ink)" strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" />
+          <Joint cx={128} cy={60} tone="warn" r={3} />
+
+          <StepBadge x={224} y={28} text="3. POING" />
+          <rect x={208} y={76} width={32} height={46} rx={10} fill="var(--surface-elevated)" stroke="var(--ink)" strokeWidth={2.5} />
+          <line x1={212} y1={96} x2={236} y2={96} stroke="var(--muted)" strokeWidth={2} />
+
+          <StepBadge x={310} y={28} text="4. EXTENSEURS" accent />
+          <rect x={296} y={86} width={28} height={36} rx={6} fill="var(--surface-elevated)" stroke="var(--ink)" strokeWidth={2.2} />
+          <Limb x1={296} y1={86} x2={282} y2={48} />
+          <Limb x1={310} y1={86} x2={310} y2={42} />
+          <Limb x1={324} y1={86} x2={338} y2={48} />
+          <ellipse cx={310} cy={62} rx={26} ry={6} fill="none" stroke="var(--accent)" strokeWidth={2.5} />
+          <Label x={180} y={148} text="Vascularise les poulies · zéro charge lourde" tone="ok" size={9.5} />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'prehab-elbow-bicep-wall-iso') {
+    return {
+      title: 'Isométrie douce tendon distal biceps au mur',
+      alignmentCue: 'Bras tendu, paume contre le mur, épaule basse',
+      cleanCue: 'Poussée douce 30–50 % sans douleur aiguë au pli du coude',
+      svg: (
+        <>
+          <Floor y={148} />
+          <Wall x={264} y1={24} y2={148} />
+          {/* Standing athlete */}
+          <Head cx={154} cy={42} r={8} />
+          <Limb x1={154} y1={52} x2={154} y2={106} thick />
+          <Limb x1={154} y1={106} x2={140} y2={146} />
+          <Limb x1={154} y1={106} x2={168} y2={146} />
+          {/* Arm pressing palm flat on wall */}
+          <Limb x1={154} y1={66} x2={208} y2={66} />
+          <Limb x1={208} y1={66} x2={260} y2={66} />
+          <path d="M220 50 L252 50 M246 46 L252 50 L246 54" fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={226} y={40} text="Poussée 30–50 %" tone="accent" />
+          <Label x={208} y={90} text="Tendon biceps protégé" tone="ok" />
+          <Joint cx={154} cy={66} tone="skill" />
+          <Joint cx={208} cy={66} tone="ok" r={4.5} />
+          <Joint cx={260} cy={66} tone="accent" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'prehab-wrist-eccentric-curl') {
+    return {
+      title: 'Eccentric Wrist Curls (fléchisseurs / extenseurs)',
+      alignmentCue: 'Avant-bras posé à plat sur banc, poignet libre au bord',
+      cleanCue: 'Descente très lente de 3 à 4 s (bouteille ou haltère léger)',
+      svg: (
+        <>
+          <Floor y={148} />
+          {/* Bench */}
+          <rect x={58} y={88} width={166} height={60} rx={6} fill="var(--surface-elevated)" stroke="var(--border-strong)" strokeWidth={2.2} />
+          <Label x={140} y={122} text="Support / Banc" tone="muted" size={9} />
+          {/* Forearm flat */}
+          <Limb x1={82} y1={82} x2={222} y2={82} thick />
+          {/* Hand ghost top + active bottom */}
+          <line x1={224} y1={82} x2={260} y2={58} stroke="var(--muted)" strokeWidth={3.5} strokeDasharray="4 3" strokeLinecap="round" />
+          <Limb x1={224} y1={82} x2={262} y2={108} />
+          {/* Light bottle / dumbbell */}
+          <circle cx={266} cy={112} r={9} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} />
+          <path d="M286 58 L286 108 M281 102 L286 108 L291 102" fill="none" stroke="var(--warn)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={306} y={86} text="3–4 s" tone="warn" anchor="start" />
+          <Label x={256} y={44} text="Descente lente" tone="accent" />
+          <Joint cx={224} cy={82} tone="accent" r={4.5} />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'prehab-banded-facepull-er') {
+    return {
+      title: 'Banded Face Pull + External Rotation',
+      alignmentCue: 'Tirage élastique vers le front, côtes fermées',
+      cleanCue: 'Pouces pointent vers l’arrière · pause 1 s omoplates serrées',
+      svg: (
+        <>
+          <Floor y={148} />
+          {/* Anchor post left */}
+          <line x1={38} y1={24} x2={38} y2={148} stroke="var(--border-strong)" strokeWidth={4} strokeLinecap="round" />
+          {/* Standing athlete side view */}
+          <Head cx={240} cy={44} r={8} />
+          <Limb x1={240} y1={54} x2={240} y2={108} thick />
+          <Limb x1={240} y1={108} x2={228} y2={146} />
+          <Limb x1={240} y1={108} x2={252} y2={146} />
+          {/* Bent arm pulling toward forehead */}
+          <Limb x1={240} y1={68} x2={200} y2={68} />
+          <Limb x1={200} y1={68} x2={212} y2={42} />
+          {/* Band */}
+          <line x1={40} y1={68} x2={210} y2={44} stroke="var(--accent)" strokeWidth={2.6} strokeDasharray="5 3" />
+          {/* Pull + external rotation arrows */}
+          <path d="M168 38 L194 38 M189 34 L194 38 L189 42" fill="none" stroke="var(--skill)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M226 30 A14 14 0 0 1 244 26" fill="none" stroke="var(--ok)" strokeWidth={2} strokeLinecap="round" />
+          <Label x={118} y={40} text="Vers le front" tone="skill" />
+          <Label x={282} y={32} text="Pouces ↻" tone="ok" />
+          <Label x={156} y={108} text="Pause 1 s omoplates serrées" tone="accent" />
+          <Joint cx={240} cy={68} tone="skill" />
+          <Joint cx={200} cy={68} tone="accent" />
+        </>
+      ),
+    };
+  }
+
+  // =========================================================================
+  // HANDSTAND (7)
+  // =========================================================================
+  if (id === 'hs-back-to-wall' || id === 'hs-chest-to-wall-line') {
+    const isChest = id === 'hs-chest-to-wall-line';
+    return {
+      title: isChest ? 'Chest-to-Wall Handstand' : 'Back-to-Wall Handstand',
+      alignmentCue: isChest
+        ? 'Ventre face au mur · mains à 1 longueur de main du mur'
+        : 'Dos au mur · bassin rétroverti (éviter la banane)',
+      cleanCue: 'Épaules ouvertes 180°, oreilles encadrées par les biceps',
+      svg: (
+        <>
+          <Floor y={148} />
+          <Wall x={isChest ? 236 : 124} y1={14} y2={148} />
+          <line x1={180} y1={18} x2={180} y2={148} stroke="var(--accent)" strokeWidth={1.3} strokeDasharray="4 4" opacity={0.6} />
+          {/* Hands */}
+          <Limb x1={168} y1={148} x2={192} y2={148} />
+          {/* Vertical line */}
+          <Limb x1={180} y1={146} x2={180} y2={104} />
+          <Limb x1={180} y1={104} x2={180} y2={62} thick />
+          <Limb x1={180} y1={62} x2={isChest ? 228 : 132} y2={20} />
+          <Head cx={180} cy={126} r={7} />
+          <Label x={isChest ? 104 : 254} y={58} text="Bassin neutre" tone="ok" />
+          <Label x={isChest ? 104 : 254} y={96} text="Épaules ouvertes" tone="accent" />
+          <Label x={isChest ? 286 : 74} y={28} text={isChest ? 'Orteils' : 'Talons'} tone="skill" />
+          <Joint cx={180} cy={146} tone="accent" />
+          <Joint cx={180} cy={104} tone="accent" />
+          <Joint cx={180} cy={62} tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'hs-tuck-hold') {
+    return {
+      title: 'Tuck Handstand Hold',
+      alignmentCue: 'Hanches empilées verticalement au-dessus des épaules',
+      cleanCue: 'Genoux groupés près de la poitrine, épaules bien ouvertes',
+      svg: (
+        <>
+          <Floor y={148} />
+          <line x1={180} y1={24} x2={180} y2={148} stroke="var(--accent)" strokeWidth={1.3} strokeDasharray="4 4" opacity={0.6} />
+          <Limb x1={168} y1={148} x2={192} y2={148} />
+          <Limb x1={180} y1={146} x2={180} y2={102} />
+          <Limb x1={180} y1={102} x2={180} y2={60} thick />
+          {/* Tucked knees toward chest */}
+          <Limb x1={180} y1={60} x2={144} y2={76} />
+          <Limb x1={144} y1={76} x2={162} y2={52} />
+          <Head cx={180} cy={126} r={7} />
+          <Label x={256} y={62} text="Hanches empilées" tone="ok" />
+          <Label x={94} y={68} text="Genoux groupés" tone="skill" />
+          <Label x={256} y={108} text="Épaules ouvertes" tone="accent" />
+          <Joint cx={180} cy={146} tone="accent" />
+          <Joint cx={180} cy={102} tone="accent" />
+          <Joint cx={180} cy={60} tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'hs-floor-elevated-line') {
+    return {
+      title: 'Pike Handstand Hold (pieds surélevés)',
+      alignmentCue: 'Pieds sur banc/box · hanches empilées sur épaules et mains',
+      cleanCue: 'Coudes tendus 180°, dos plat vertical, poussée active',
+      svg: (
+        <>
+          <Floor y={148} />
+          <rect x={218} y={84} width={76} height={64} rx={6} fill="var(--surface-elevated)" stroke="var(--border-strong)" strokeWidth={2.2} />
+          <Label x={256} y={120} text="Box / Banc" tone="muted" size={8.5} />
+          <Limb x1={134} y1={146} x2={134} y2={106} />
+          <Limb x1={134} y1={106} x2={134} y2={62} thick />
+          <Limb x1={134} y1={62} x2={228} y2={82} />
+          <Head cx={142} cy={126} r={6.5} />
+          <line x1={134} y1={24} x2={134} y2={148} stroke="var(--accent)" strokeWidth={1.3} strokeDasharray="4 4" opacity={0.65} />
+          <Label x={78} y={64} text="Ligne verticale" tone="accent" />
+          <Label x={256} y={68} text="Pieds posés" tone="skill" />
+          <Joint cx={134} cy={146} tone="accent" />
+          <Joint cx={134} cy={106} tone="accent" />
+          <Joint cx={134} cy={62} tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  // =========================================================================
+  // PULL / CHIN / ARCHER / OAP / HANG (10)
+  // =========================================================================
+  if (
+    id === 'weighted-pullup' ||
+    id === 'weighted-chinup' ||
+    id === 'pause-top-pullup' ||
+    id === 'explosive-pullup-bw' ||
+    id === 'bw-pullup-volume'
+  ) {
+    const isWeighted = id === 'weighted-pullup' || id === 'weighted-chinup';
+    const isPaused = id === 'pause-top-pullup';
+    return {
+      title: isPaused ? 'Traction strict pause haute 1 s' : 'Traction stricte (standard compétition)',
+      alignmentCue: '1. Départ dead-hang bras verrouillés 180° · zéro élan',
+      cleanCue: '2. Menton NETTEMENT AU-DESSUS du bord supérieur de la barre',
+      svg: (
+        <>
+          <StepDivider />
+          {/* Step 1: Full dead hang */}
+          <StepBadge x={90} text="1. DEAD-HANG 180°" />
+          <PullupBar x1={38} x2={142} y={32} />
+          <Limb x1={90} y1={32} x2={90} y2={68} />
+          <Limb x1={90} y1={68} x2={90} y2={108} thick />
+          <Limb x1={90} y1={108} x2={90} y2={140} />
+          <Head cx={90} cy={58} r={7} />
+          {isWeighted ? <BeltWeight cx={90} y={114} /> : null}
+          <Label x={46} y={64} text="180°" tone="skill" />
+          <Label x={90} y={160} text="Immobile · bras tendus" tone="muted" />
+          <Joint cx={90} cy={32} tone="skill" />
+          <Joint cx={90} cy={68} tone="skill" />
+
+          {/* Step 2: Chin CLEARLY ABOVE bar top line */}
+          <StepBadge x={270} text="2. MENTON > BARRE" accent />
+          <PullupBar x1={212} x2={328} y={58} />
+          {/* Clear dashed top-of-bar reference line */}
+          <line x1={206} y1={55} x2={334} y2={55} stroke="var(--ok)" strokeWidth={1.6} strokeDasharray="4 3" />
+          {/* Head CLEARLY ABOVE the bar line */}
+          <Head cx={270} cy={40} r={8.5} />
+          {/* Chin marker dot */}
+          <circle cx={270} cy={49} r={2.5} fill="var(--ok)" />
+          {/* Arms bent pulling chest toward bar */}
+          <Limb x1={248} y1={58} x2={242} y2={82} />
+          <Limb x1={242} y1={82} x2={270} y2={68} />
+          <Limb x1={292} y1={58} x2={298} y2={82} />
+          <Limb x1={298} y1={82} x2={270} y2={68} />
+          {/* Straight torso and legs */}
+          <Limb x1={270} y1={60} x2={270} y2={106} thick />
+          <Limb x1={270} y1={106} x2={270} y2={138} />
+          {isWeighted ? <BeltWeight cx={270} y={114} /> : null}
+          <Label x={326} y={44} text="Menton ✓" tone="ok" anchor="middle" size={8.5} />
+          <Label x={270} y={160} text={isPaused ? 'Pause 1 s · zéro kip' : 'Mâchoire au-dessus de la barre'} tone="ok" />
+          <Joint cx={248} cy={58} tone="accent" />
+          <Joint cx={292} cy={58} tone="accent" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'archer-pullup') {
+    return {
+      title: 'Archer Pull-Up (vue de face)',
+      alignmentCue: 'Bras moteur tire vers l’épaule · bras assistant quasi tendu',
+      cleanCue: 'Menton franchement au-dessus côté moteur · symétrique G/D',
+      svg: (
+        <>
+          <PullupBar x1={52} x2={308} y={44} />
+          <line x1={52} y1={41} x2={308} y2={41} stroke="var(--ok)" strokeWidth={1.3} strokeDasharray="4 4" opacity={0.75} />
+          {/* Shifted torso right side pulling toward right hand */}
+          <Head cx={222} cy={28} r={8} />
+          {/* Bent pulling right arm */}
+          <Limb x1={250} y1={44} x2={264} y2={76} />
+          <Limb x1={264} y1={76} x2={222} y2={58} />
+          {/* Straight assisting left arm */}
+          <Limb x1={106} y1={44} x2={222} y2={58} />
+          {/* Torso + straight legs */}
+          <Limb x1={222} y1={48} x2={222} y2={106} thick />
+          <Limb x1={222} y1={106} x2={218} y2={148} />
+          <Label x={136} y={76} text="Bras tendu assistant" tone="skill" />
+          <Label x={286} y={28} text="Menton ✓" tone="ok" />
+          <Label x={128} y={132} text="Alterner gauche / droite" tone="muted" />
+          <Joint cx={106} cy={44} tone="skill" />
+          <Joint cx={250} cy={44} tone="accent" r={4.5} />
+          <Joint cx={264} cy={76} tone="accent" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'band-one-arm-pullup') {
+    return {
+      title: 'Band-Assisted One-Arm Pull-Up',
+      alignmentCue: '1 bras moteur à la barre · élastique/main d’aide réglé bas',
+      cleanCue: 'Menton au-dessus, descente lente 2–3 s sans vriller le buste',
+      svg: (
+        <>
+          <PullupBar x1={96} x2={264} y={36} />
+          {/* Band looping from bar down under hip/foot */}
+          <path d="M148 36 L142 126 Q162 142 182 126 L186 68" fill="none" stroke="var(--accent)" strokeWidth={2.6} strokeDasharray="5 3" />
+          {/* Pulling athlete on one arm */}
+          <Head cx={196} cy={22} r={8} />
+          <Limb x1={206} y1={36} x2={228} y2={68} />
+          <Limb x1={228} y1={68} x2={196} y2={54} />
+          <Limb x1={196} y1={44} x2={196} y2={102} thick />
+          <Limb x1={196} y1={102} x2={196} y2={146} />
+          <Label x={112} y={84} text="Élastique d’aide" tone="accent" />
+          <Label x={282} y={62} text="Bras moteur" tone="ok" />
+          <Label x={252} y={24} text="Menton ✓" tone="ok" />
+          <Joint cx={206} cy={36} tone="ok" r={4.8} />
+          <Joint cx={228} cy={68} tone="accent" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'active-dead-hang' || id === 'scapular-pullup-arch-hang') {
+    const isScap = id === 'scapular-pullup-arch-hang';
+    return {
+      title: isScap ? 'Scapular Pull-Ups & Arch Hang' : 'Dead Hang & Active Hang',
+      alignmentCue: 'Coudes strictement tendus 180°, prise pleine main',
+      cleanCue: 'Abaisser les omoplates loin des oreilles (sans plier les coudes)',
+      svg: (
+        <>
+          <StepDivider />
+          <StepBadge x={90} text="1. PASSIF" />
+          <PullupBar x1={38} x2={142} y={28} />
+          <Limb x1={90} y1={28} x2={90} y2={76} />
+          <Limb x1={90} y1={76} x2={90} y2={116} thick />
+          <Limb x1={90} y1={116} x2={90} y2={150} />
+          <Head cx={90} cy={62} r={7} />
+          <Label x={90} y={166} text="Épaules hautes · détente" tone="muted" />
+          <Joint cx={90} cy={76} tone="warn" />
+
+          <StepBadge x={270} text="2. ACTIF" accent />
+          <PullupBar x1={218} x2={322} y={28} />
+          <Limb x1={270} y1={28} x2={270} y2={62} />
+          <Limb x1={270} y1={62} x2={270} y2={106} thick />
+          <Limb x1={270} y1={106} x2={270} y2={144} />
+          <Head cx={270} cy={46} r={7} />
+          <path d="M296 54 L296 76 M291 71 L296 76 L301 71" fill="none" stroke="var(--ok)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={312} y={68} text="Déprimer" tone="ok" anchor="start" />
+          <Label x={270} y={166} text="Coudes 180° · omoplates basses" tone="ok" />
+          <Joint cx={270} cy={62} tone="ok" r={4.5} />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'towel-door-iso-row') {
+    return {
+      title: 'Isometric Towel / Door Row',
+      alignmentCue: 'Serviette nouée porte fermée côté charnière (testée)',
+      cleanCue: 'Omoplates serrées en arrière · tension isométrique 75–85 %',
+      svg: (
+        <>
+          <Floor y={148} />
+          <Wall x={78} y1={16} y2={148} />
+          {/* Towel anchor */}
+          <line x1={78} y1={72} x2={152} y2={78} stroke="var(--accent)" strokeWidth={4} strokeLinecap="round" />
+          {/* Leaning back athlete */}
+          <Limb x1={152} y1={78} x2={182} y2={88} />
+          <Limb x1={182} y1={88} x2={132} y2={144} thick />
+          <Limb x1={132} y1={144} x2={96} y2={144} />
+          <Head cx={196} cy={72} r={7.5} />
+          <path d="M168 58 L194 58 M189 54 L194 58 L189 62" fill="none" stroke="var(--ok)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={198} y={48} text="Tirer omoplates" tone="ok" />
+          <Label x={244} y={118} text="Dos gainé · sans matériel" tone="skill" />
+          <Joint cx={152} cy={78} tone="accent" />
+          <Joint cx={182} cy={88} tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  // =========================================================================
+  // DIPS (4)
+  // =========================================================================
+  if (id === 'weighted-dip' || id === 'pause-bottom-dip' || id === 'ring-dip-strict' || id === 'straight-bar-dip') {
+    const isWeighted = id === 'weighted-dip' || id === 'pause-bottom-dip';
+    return {
+      title: 'Dip strict (standard amplitude)',
+      alignmentCue: '1. Lockout complet 180° en haut, épaules basses',
+      cleanCue: '2. Épaule ≤ niveau du coude en bas · zéro rebond/kip',
+      svg: (
+        <>
+          <StepDivider />
+          {/* Step 1: Lockout top */}
+          <StepBadge x={90} text="1. LOCKOUT HAUT" />
+          <line x1={38} y1={96} x2={142} y2={96} stroke="var(--muted)" strokeWidth={4} strokeLinecap="round" />
+          <Head cx={90} cy={36} r={7} />
+          <Limb x1={90} y1={48} x2={90} y2={94} />
+          <Limb x1={90} y1={50} x2={90} y2={106} thick />
+          <Limb x1={90} y1={106} x2={90} y2={140} />
+          {isWeighted ? <BeltWeight cx={90} y={112} /> : null}
+          <Label x={122} y={64} text="180°" tone="skill" />
+          <Joint cx={90} cy={50} tone="skill" />
+          <Joint cx={90} cy={96} tone="accent" />
+
+          {/* Step 2: Bottom strict depth shoulder <= elbow */}
+          <StepBadge x={270} text="2. ÉPAULE ≤ COUDE" accent />
+          <line x1={214} y1={92} x2={326} y2={92} stroke="var(--muted)" strokeWidth={4} strokeLinecap="round" />
+          <line x1={206} y1={72} x2={334} y2={72} stroke="var(--ok)" strokeWidth={1.6} strokeDasharray="4 3" />
+          {/* Slightly leaned torso */}
+          <Head cx={280} cy={52} r={7.5} />
+          <Limb x1={270} y1={92} x2={240} y2={72} />
+          <Limb x1={240} y1={72} x2={274} y2={78} />
+          <Limb x1={274} y1={78} x2={266} y2={114} thick />
+          <Limb x1={266} y1={114} x2={268} y2={142} />
+          {isWeighted ? <BeltWeight cx={266} y={118} /> : null}
+          <Label x={228} y={64} text="Coude" tone="muted" size={8} />
+          <Label x={306} y={66} text="≤ 90° ✓" tone="ok" size={8.5} />
+          <Label x={270} y={160} text={id === 'pause-bottom-dip' ? 'Pause 1 s en bas' : 'Profondeur validée'} tone="ok" />
+          <Joint cx={240} cy={72} tone="skill" r={4} />
+          <Joint cx={274} cy={78} tone="ok" r={4.8} />
+        </>
+      ),
+    };
+  }
+
+  return null;
+}
+
+function buildPatternDiagram(exercise: Exercise): DiagramMeta {
   const id = exercise.id;
   const pattern = exercise.movementPattern;
 
   if (pattern === 'balance_hs') {
     return {
+      title: 'Alignement Handstand libre',
       alignmentCue: 'Poignets · Épaules · Hanches · Chevilles alignés',
-      cleanCue: 'Épaules ouvertes, bassin neutre (zéro banane)',
+      cleanCue: 'Épaules ouvertes, bassin neutre, contrôle par les doigts',
       svg: (
         <>
-          <line x1={55} y1={132} x2={265} y2={132} stroke="var(--border-strong)" strokeWidth={2.5} strokeLinecap="round" />
-          <line x1={160} y1={16} x2={160} y2={132} stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="4 4" opacity={0.65} />
-          {/* Hands / wrists */}
-          <line x1={148} y1={132} x2={172} y2={132} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          {/* Arms + torso + legs */}
-          <line x1={160} y1={130} x2={160} y2={92} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <line x1={160} y1={92} x2={160} y2={58} stroke="var(--ink)" strokeWidth={5} strokeLinecap="round" />
-          <line x1={160} y1={58} x2={160} y2={22} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          {/* Head */}
-          <circle cx={160} cy={112} r={7} fill="none" stroke="var(--ink)" strokeWidth={2.5} />
-          {/* Push arrow */}
-          <path d="M188 94 L188 76 M183 81 L188 76 L193 81" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          <text x={198} y={89} fill="var(--accent)" fontSize={9} fontWeight={700}>Poussée</text>
-          <JointDot cx={160} cy={130} accent />
-          <JointDot cx={160} cy={92} accent />
-          <JointDot cx={160} cy={58} />
-          <JointDot cx={160} cy={22} />
+          <Floor y={148} />
+          <line x1={180} y1={16} x2={180} y2={148} stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="4 4" opacity={0.65} />
+          <Limb x1={166} y1={148} x2={194} y2={148} />
+          <Limb x1={180} y1={146} x2={180} y2={104} />
+          <Limb x1={180} y1={104} x2={180} y2={62} thick />
+          <Limb x1={180} y1={62} x2={180} y2={20} />
+          <Head cx={180} cy={126} r={7.5} />
+          <path d="M214 106 L214 78 M208 84 L214 78 L220 84" fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={256} y={96} text="Poussée ↑" tone="accent" />
+          <Label x={112} y={78} text="Bassin neutre" tone="ok" />
+          <Joint cx={180} cy={146} tone="accent" />
+          <Joint cx={180} cy={104} tone="accent" />
+          <Joint cx={180} cy={62} tone="ok" />
+          <Joint cx={180} cy={20} tone="skill" />
         </>
       ),
     };
@@ -58,46 +908,43 @@ function buildDiagram(exercise: Exercise): DiagramMeta {
   if (pattern === 'horizontal_push_iso') {
     const isAdv = id.includes('adv') || id.includes('super') || id.includes('straddle');
     const isLean = id.includes('lean');
+    const isBand = id.includes('band');
     return {
-      alignmentCue: isLean ? 'Orteils au mur · épaules en avant des poignets' : 'Bras verrouillés · protraction scapulaire haute',
-      cleanCue: isAdv ? 'Genoux reculés sous les hanches, dos arrondi haut' : 'Coudes tendus 100 %, bassin à hauteur d’épaules',
+      title: 'Planche isométrique bras tendus',
+      alignmentCue: isLean ? 'Orteils au mur · épaules avancées devant les poignets' : 'Bras verrouillés 180° · protraction scapulaire haute',
+      cleanCue: isAdv ? 'Dos plat horizontal, genoux reculés sous les hanches' : 'Hanches à hauteur d’épaules, zéro flexion coude',
       svg: (
         <>
-          <line x1={30} y1={124} x2={290} y2={124} stroke="var(--border-strong)" strokeWidth={2.5} strokeLinecap="round" />
+          <Floor y={142} />
+          {isLean ? <Wall x={302} y1={28} y2={142} /> : <Parallettes x={118} y={142} width={44} height={16} />}
+          {isBand ? (
+            <path d="M212 80 L212 22" fill="none" stroke="var(--accent)" strokeWidth={2.6} strokeDasharray="5 3" />
+          ) : null}
+          {/* Arms leaned forward */}
+          <Limb x1={140} y1={126} x2={112} y2={80} />
+          {/* Horizontal torso */}
+          <Limb x1={112} y1={80} x2={216} y2={80} thick />
           {isLean ? (
-            <line x1={262} y1={24} x2={262} y2={124} stroke="var(--border-strong)" strokeWidth={3} strokeLinecap="round" />
-          ) : (
-            <>
-              <path d="M108 124 L108 110 L144 110 L144 124" fill="none" stroke="var(--muted)" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
-            </>
-          )}
-          {/* Arms leaning forward */}
-          <line x1={126} y1={110} x2={100} y2={68} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          {/* Torso horizontal */}
-          <line x1={100} y1={68} x2={194} y2={68} stroke="var(--ink)" strokeWidth={5.5} strokeLinecap="round" />
-          {/* Legs */}
-          {isLean ? (
-            <line x1={194} y1={68} x2={262} y2={76} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
+            <Limb x1={216} y1={80} x2={300} y2={92} />
           ) : isAdv ? (
             <>
-              <line x1={194} y1={68} x2={212} y2={92} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-              <line x1={212} y1={92} x2={236} y2={92} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
+              <Limb x1={216} y1={80} x2={236} y2={108} />
+              <Limb x1={236} y1={108} x2={266} y2={108} />
             </>
           ) : (
             <>
-              <line x1={194} y1={68} x2={176} y2={96} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-              <line x1={176} y1={96} x2={200} y2={96} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
+              <Limb x1={216} y1={80} x2={198} y2={112} />
+              <Limb x1={198} y1={112} x2={224} y2={112} />
             </>
           )}
-          <circle cx={82} cy={66} r={7} fill="none" stroke="var(--ink)" strokeWidth={2.5} />
-          {/* Forward lean guide */}
-          <line x1={126} y1={42} x2={126} y2={110} stroke="var(--skill)" strokeWidth={1.5} strokeDasharray="3 3" opacity={0.7} />
-          <path d="M126 48 L102 48 M107 43 L102 48 L107 53" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          <text x={58} y={40} fill="var(--accent)" fontSize={9} fontWeight={700}>Lean avant</text>
-          <text x={150} y={54} fill="var(--skill)" fontSize={9} fontWeight={700}>Protraction</text>
-          <JointDot cx={126} cy={110} accent />
-          <JointDot cx={100} cy={68} accent />
-          <JointDot cx={194} cy={68} />
+          <Head cx={92} cy={76} r={7.5} />
+          <line x1={140} y1={42} x2={140} y2={126} stroke="var(--skill)" strokeWidth={1.4} strokeDasharray="3 3" opacity={0.75} />
+          <path d="M140 52 L112 52 M118 47 L112 52 L118 57" fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={92} y={40} text="Lean avant" tone="accent" />
+          <Label x={200} y={62} text="Protraction · 180°" tone="ok" />
+          <Joint cx={140} cy={126} tone="accent" />
+          <Joint cx={112} cy={80} tone="ok" r={4.5} />
+          <Joint cx={216} cy={80} tone="skill" />
         </>
       ),
     };
@@ -105,26 +952,26 @@ function buildDiagram(exercise: Exercise): DiagramMeta {
 
   if (pattern === 'horizontal_push_dyn') {
     return {
-      alignmentCue: 'Repère anatomique : mains vers les hanches / bassin',
-      cleanCue: 'Descente contrôlée, verrouillage complet + protraction en haut',
+      title: 'Poussée horizontale / PPPU',
+      alignmentCue: 'Repère anatomique : mains alignées vers les hanches',
+      cleanCue: 'Descente contrôlée + protraction haute complète',
       svg: (
         <>
-          <line x1={30} y1={122} x2={290} y2={122} stroke="var(--border-strong)" strokeWidth={2.5} strokeLinecap="round" />
-          {/* Top position ghost */}
-          <line x1={134} y1={120} x2={112} y2={70} stroke="var(--muted)" strokeWidth={2.5} strokeDasharray="3 3" />
-          <line x1={112} y1={70} x2={212} y2={74} stroke="var(--muted)" strokeWidth={3} strokeDasharray="3 3" />
-          {/* Bottom active position */}
-          <line x1={134} y1={120} x2={108} y2={98} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <line x1={108} y1={98} x2={216} y2={102} stroke="var(--ink)" strokeWidth={5} strokeLinecap="round" />
-          <line x1={216} y1={102} x2={266} y2={120} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <circle cx={90} cy={95} r={6.5} fill="none" stroke="var(--ink)" strokeWidth={2.2} />
-          {/* Up/down motion arrow */}
-          <path d="M64 68 L64 98 M59 74 L64 68 L69 74 M59 92 L64 98 L69 92" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          <text x={32} y={86} fill="var(--accent)" fontSize={8.5} fontWeight={700}>ROM</text>
-          <text x={156} y={58} fill="var(--skill)" fontSize={9} fontWeight={700}>Mains → hanches</text>
-          <JointDot cx={134} cy={120} accent />
-          <JointDot cx={108} cy={98} accent />
-          <JointDot cx={216} cy={102} />
+          <Floor y={142} />
+          <StepDivider />
+          <StepBadge x={90} text="1. HAUT (PROTRACT)" />
+          <Limb x1={116} y1={140} x2={132} y2={88} />
+          <Limb x1={132} y1={88} x2={34} y2={136} thick />
+          <Head cx={146} cy={76} r={7} />
+          <Joint cx={132} cy={88} tone="ok" r={4.2} />
+
+          <StepBadge x={270} text="2. BAS (LEAN)" accent />
+          <Limb x1={296} y1={140} x2={316} y2={116} />
+          <Limb x1={316} y1={116} x2={212} y2={138} thick />
+          <Head cx={332} cy={106} r={7} />
+          <path d="M250 76 L286 76 M281 72 L286 76 L281 80" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={262} y={66} text="Mains → hanches" tone="accent" />
+          <Joint cx={316} cy={116} tone="accent" r={4.2} />
         </>
       ),
     };
@@ -132,79 +979,61 @@ function buildDiagram(exercise: Exercise): DiagramMeta {
 
   if (pattern === 'vertical_push') {
     const usesWall = id.includes('wall');
+    const isElevated = id.includes('elevated');
     return {
-      alignmentCue: 'Trajectoire en triangle (tête devant les mains)',
-      cleanCue: 'Coudes serrés ~45°, extension complète oreilles entre les bras',
+      title: 'Poussée verticale (Pike / HSPU)',
+      alignmentCue: 'Trajectoire en triangle (tête devant la ligne des mains)',
+      cleanCue: 'Coudes serrés ~45°, extension complète 180° en haut',
       svg: (
         <>
-          <line x1={40} y1={130} x2={275} y2={130} stroke="var(--border-strong)" strokeWidth={2.5} strokeLinecap="round" />
-          {usesWall ? (
-            <line x1={212} y1={14} x2={212} y2={130} stroke="var(--border-strong)" strokeWidth={3} strokeLinecap="round" />
+          <Floor y={148} />
+          {usesWall ? <Wall x={246} y1={16} y2={148} /> : null}
+          {isElevated ? (
+            <rect x={238} y={96} width={72} height={52} rx={6} fill="var(--surface-elevated)" stroke="var(--border-strong)" strokeWidth={2.2} />
           ) : null}
-          {/* Inverted body bent elbows */}
-          <line x1={146} y1={128} x2={132} y2={98} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <line x1={132} y1={98} x2={162} y2={84} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <line x1={162} y1={84} x2={172} y2={48} stroke="var(--ink)" strokeWidth={5} strokeLinecap="round" />
-          <line x1={172} y1={48} x2={usesWall ? 206 : 178} y2={20} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <circle cx={142} cy={110} r={6.5} fill="none" stroke="var(--ink)" strokeWidth={2.2} />
-          {/* Head touch point indicator */}
-          <circle cx={118} cy={124} r={3} fill="var(--accent)" />
-          <line x1={146} y1={128} x2={118} y2={124} stroke="var(--accent)" strokeWidth={1.2} strokeDasharray="2 2" />
-          <path d="M98 106 L98 70 M93 76 L98 70 L103 76" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          <text x={52} y={92} fill="var(--accent)" fontSize={9} fontWeight={700}>Poussée</text>
-          <text x={48} y={120} fill="var(--skill)" fontSize={8.5} fontWeight={700}>Sommet tête</text>
-          <JointDot cx={146} cy={128} accent />
-          <JointDot cx={132} cy={98} />
-          <JointDot cx={162} cy={84} accent />
+          <Limb x1={154} y1={146} x2={138} y2={110} />
+          <Limb x1={138} y1={110} x2={174} y2={92} />
+          <Limb x1={174} y1={92} x2={188} y2={48} thick />
+          <Limb x1={188} y1={48} x2={isElevated ? 248 : usesWall ? 240 : 210} y2={isElevated ? 94 : 20} />
+          <Head cx={142} cy={126} r={7} />
+          <circle cx={114} cy={142} r={3.4} fill="var(--accent)" />
+          <line x1={154} y1={146} x2={114} y2={142} stroke="var(--accent)" strokeWidth={1.3} strokeDasharray="3 3" />
+          <path d="M90 120 L90 76 M84 82 L90 76 L96 82" fill="none" stroke="var(--ok)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={58} y={102} text="Poussée" tone="ok" />
+          <Label x={68} y={136} text="Tête avant" tone="accent" />
+          <Joint cx={154} cy={146} tone="accent" />
+          <Joint cx={174} cy={92} tone="ok" r={4.2} />
         </>
       ),
     };
   }
 
   if (pattern === 'explosive_pull') {
+    const isBand = id.includes('band');
+    const isWeighted = id.includes('weighted');
     return {
+      title: 'Muscle-Up / High Pull explosif',
       alignmentCue: 'Trajectoire en J autour de la barre · zéro chicken wing',
-      cleanCue: 'Transition symétrique poitrine → barre, jamais à l’échec',
+      cleanCue: 'Transition symétrique des 2 coudes · verrouillage haut',
       svg: (
         <>
-          <line x1={80} y1={52} x2={240} y2={52} stroke="var(--muted)" strokeWidth={4} strokeLinecap="round" />
-          {/* Athlete pulling above bar */}
-          <line x1={154} y1={52} x2={132} y2={76} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <line x1={132} y1={76} x2={156} y2={92} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <line x1={156} y1={92} x2={160} y2={124} stroke="var(--ink)" strokeWidth={5} strokeLinecap="round" />
-          <circle cx={154} cy={38} r={7} fill="none" stroke="var(--ink)" strokeWidth={2.5} />
-          {/* Explosive J arc */}
-          <path d="M188 118 Q212 72 178 44" fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeDasharray="4 3" />
-          <path d="M183 41 L176 44 L180 50" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          <text x={200} y={82} fill="var(--accent)" fontSize={9} fontWeight={700}>Arc en J</text>
-          <JointDot cx={154} cy={52} accent />
-          <JointDot cx={156} cy={92} />
-        </>
-      ),
-    };
-  }
-
-  if (pattern === 'vertical_pull') {
-    return {
-      alignmentCue: 'Dépression scapulaire avant flexion des coudes',
-      cleanCue: 'Menton franchement au-dessus, extension complète en bas',
-      svg: (
-        <>
-          <line x1={85} y1={28} x2={235} y2={28} stroke="var(--muted)" strokeWidth={4} strokeLinecap="round" />
-          {/* Top chin over bar */}
-          <line x1={160} y1={28} x2={136} y2={58} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <line x1={136} y1={58} x2={158} y2={62} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <line x1={158} y1={62} x2={160} y2={106} stroke="var(--ink)" strokeWidth={5} strokeLinecap="round" />
-          <line x1={160} y1={106} x2={160} y2={132} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <circle cx={160} cy={42} r={7} fill="none" stroke="var(--ink)" strokeWidth={2.5} />
-          {/* Belt weight */}
-          <rect x={150} y={108} width={20} height={14} rx={4} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.8} />
-          {/* Vertical line */}
-          <path d="M196 106 L196 42 M191 48 L196 42 L201 48" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          <text x={204} y={76} fill="var(--accent)" fontSize={9} fontWeight={700}>Strict</text>
-          <text x={66} y={44} fill="var(--skill)" fontSize={8.5} fontWeight={700}>Menton &gt;</text>
-          <JointDot cx={160} cy={28} accent />
-          <JointDot cx={158} cy={62} accent />
+          <PullupBar x1={96} x2={264} y={66} />
+          {isBand ? (
+            <line x1={144} y1={66} x2={144} y2={140} stroke="var(--accent)" strokeWidth={2.4} strokeDasharray="4 3" />
+          ) : null}
+          {/* Athlete transitioning/locked over bar */}
+          <Head cx={180} cy={38} r={8} />
+          <Limb x1={180} y1={66} x2={156} y2={92} />
+          <Limb x1={156} y1={92} x2={180} y2={106} />
+          <Limb x1={180} y1={52} x2={180} y2={116} thick />
+          <Limb x1={180} y1={116} x2={180} y2={148} />
+          {isWeighted ? <BeltWeight cx={180} y={120} /> : null}
+          <path d="M220 134 Q252 84 212 46" fill="none" stroke="var(--accent)" strokeWidth={2.4} strokeDasharray="4 3" />
+          <path d="M218 44 L210 46 L214 53" fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={274} y={96} text="Arc en J" tone="accent" />
+          <Label x={96} y={42} text="Symétrique" tone="ok" />
+          <Joint cx={180} cy={66} tone="accent" r={4.5} />
+          <Joint cx={180} cy={106} tone="skill" />
         </>
       ),
     };
@@ -212,26 +1041,25 @@ function buildDiagram(exercise: Exercise): DiagramMeta {
 
   if (pattern === 'weighted_dip_push') {
     return {
-      alignmentCue: 'Buste légèrement penché · épaules basses et stables',
-      cleanCue: 'Épaule sous/au niveau du coude, zéro balancement en bas',
+      title: 'Push-Ups / Dips de renforcement',
+      alignmentCue: 'Gainage droit, épaules basses, amplitude complète',
+      cleanCue: 'Descente contrôlée, verrouillage complet des coudes en haut',
       svg: (
         <>
-          <line x1={96} y1={72} x2={224} y2={72} stroke="var(--muted)" strokeWidth={4} strokeLinecap="round" />
-          {/* Horizontal shoulder=elbow reference */}
-          <line x1={74} y1={72} x2={140} y2={72} stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="3 3" opacity={0.8} />
-          {/* Bottom strict dip */}
-          <line x1={160} y1={72} x2={132} y2={76} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <line x1={132} y1={76} x2={156} y2={92} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <line x1={156} y1={92} x2={166} y2={116} stroke="var(--ink)" strokeWidth={5} strokeLinecap="round" />
-          <circle cx={158} cy={52} r={7} fill="none" stroke="var(--ink)" strokeWidth={2.5} />
-          {/* Belt weight */}
-          <rect x={156} y={118} width={20} height={14} rx={4} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.8} />
-          <text x={42} y={66} fill="var(--accent)" fontSize={8.5} fontWeight={700}>Épaule ≤ coude</text>
-          <path d="M210 92 L210 48 M205 54 L210 48 L215 54" fill="none" stroke="var(--skill)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          <text x={218} y={74} fill="var(--skill)" fontSize={9} fontWeight={700}>Lock</text>
-          <JointDot cx={160} cy={72} accent />
-          <JointDot cx={132} cy={76} />
-          <JointDot cx={156} cy={92} accent />
+          <Floor y={142} />
+          <StepDivider />
+          <StepBadge x={90} text="1. HAUT" />
+          <Limb x1={32} y1={138} x2={122} y2={92} thick />
+          <Limb x1={122} y1={92} x2={122} y2={138} />
+          <Head cx={136} cy={84} r={6.5} />
+          <Joint cx={122} cy={92} tone="ok" />
+
+          <StepBadge x={270} text="2. BAS" accent />
+          <Limb x1={212} y1={138} x2={302} y2={122} thick />
+          <Limb x1={302} y1={122} x2={302} y2={138} />
+          <Head cx={318} cy={112} r={6.5} />
+          <Label x={270} y={84} text="Poitrine bas · coudes serrés" tone="accent" />
+          <Joint cx={302} cy={122} tone="accent" />
         </>
       ),
     };
@@ -239,25 +1067,23 @@ function buildDiagram(exercise: Exercise): DiagramMeta {
 
   if (pattern === 'front_lever_pull') {
     return {
+      title: 'Front Lever contrôlé (Bonus #6)',
       alignmentCue: 'Bonus #6 uniquement · 3–4 séries propres, jamais à l’échec',
-      cleanCue: 'Bras tendus, épaules rétractées/déprimées, hanches hautes',
+      cleanCue: 'Bras verrouillés 180°, dos plat horizontal, hanches hautes',
       svg: (
         <>
-          <line x1={80} y1={24} x2={240} y2={24} stroke="var(--muted)" strokeWidth={4} strokeLinecap="round" />
-          {/* Horizontal reference line */}
-          <line x1={90} y1={86} x2={236} y2={86} stroke="var(--skill)" strokeWidth={1.3} strokeDasharray="3 3" opacity={0.7} />
-          {/* Arms */}
-          <line x1={124} y1={24} x2={112} y2={86} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          {/* Back horizontal */}
-          <line x1={112} y1={86} x2={198} y2={86} stroke="var(--ink)" strokeWidth={5.5} strokeLinecap="round" />
-          {/* Tuck / Adv Tuck knees */}
-          <line x1={198} y1={86} x2={212} y2={62} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <line x1={212} y1={62} x2={238} y2={64} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
-          <circle cx={96} cy={84} r={6.5} fill="none" stroke="var(--ink)" strokeWidth={2.3} />
-          <text x={136} y={76} fill="var(--accent)" fontSize={9} fontWeight={700}>Dos plat &amp; gainé</text>
-          <JointDot cx={124} cy={24} accent />
-          <JointDot cx={112} cy={86} accent />
-          <JointDot cx={198} cy={86} />
+          <PullupBar x1={88} x2={272} y={30} />
+          <line x1={88} y1={98} x2={278} y2={98} stroke="var(--ok)" strokeWidth={1.4} strokeDasharray="4 4" opacity={0.7} />
+          <Limb x1={142} y1={30} x2={128} y2={98} />
+          <Limb x1={128} y1={98} x2={224} y2={98} thick />
+          <Limb x1={224} y1={98} x2={240} y2={70} />
+          <Limb x1={240} y1={70} x2={270} y2={72} />
+          <Head cx={110} cy={94} r={7.5} />
+          <Label x={184} y={84} text="Dos horizontal & gainé" tone="ok" />
+          <Label x={100} y={62} text="180°" tone="skill" />
+          <Joint cx={142} cy={30} tone="accent" />
+          <Joint cx={128} cy={98} tone="ok" r={4.5} />
+          <Joint cx={224} cy={98} tone="skill" />
         </>
       ),
     };
@@ -265,44 +1091,42 @@ function buildDiagram(exercise: Exercise): DiagramMeta {
 
   if (pattern === 'core_compression') {
     return {
+      title: 'Gainage & compression active',
       alignmentCue: 'Bas du dos plaqué · rétroversion active du bassin',
-      cleanCue: 'Expiration longue, aucune cambrure lombaire',
+      cleanCue: 'Jambes tendues, expiration longue sans cambrer',
       svg: (
         <>
-          <line x1={32} y1={116} x2={288} y2={116} stroke="var(--border-strong)" strokeWidth={2.5} strokeLinecap="round" />
-          {/* Hollow curve */}
-          <path d="M84 82 Q160 124 242 74" fill="none" stroke="var(--ink)" strokeWidth={5} strokeLinecap="round" />
-          <circle cx={72} cy={78} r={6.5} fill="none" stroke="var(--ink)" strokeWidth={2.3} />
-          <path d="M160 94 L160 112 M155 107 L160 112 L165 107" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          <text x={118} y={64} fill="var(--skill)" fontSize={9} fontWeight={700}>Compression active</text>
-          <JointDot cx={160} cy={104} accent />
-          <JointDot cx={116} cy={96} />
-          <JointDot cx={208} cy={93} />
+          <Floor y={138} />
+          <path d="M88 94 Q180 144 276 84" fill="none" stroke="var(--ink)" strokeWidth={6} strokeLinecap="round" />
+          <Head cx={74} cy={88} r={7.5} />
+          <path d="M180 104 L180 132 M174 126 L180 132 L186 126" fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={180} y={62} text="Compression active · lombaires plaquées" tone="ok" />
+          <Joint cx={180} cy={121} tone="accent" r={4.5} />
+          <Joint cx={128} cy={110} tone="skill" />
+          <Joint cx={234} cy={106} tone="skill" />
         </>
       ),
     };
   }
 
-  // Warmup & prehab clean schematic
   return {
-    alignmentCue: pattern === 'warmup' ? 'Amplitude douce et progressive sans douleur' : 'Contrôle lent (3–4 s) pour renforcer les tendons',
-    cleanCue: 'Zéro à-coup, respiration calme et fluide',
+    title: pattern === 'warmup' ? 'Échauffement articulaire' : 'Préhab tendineuse',
+    alignmentCue: 'Amplitude douce, progressive et indolore',
+    cleanCue: 'Contrôle lent et respiration fluide',
     svg: (
       <>
-        <circle cx={160} cy={70} r={42} fill="none" stroke="var(--border-strong)" strokeWidth={2} strokeDasharray="5 5" />
-        <path d="M126 70 A34 34 0 0 1 186 48" fill="none" stroke="var(--accent)" strokeWidth={3} strokeLinecap="round" />
-        <path d="M180 42 L188 49 L179 53" fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M194 70 A34 34 0 0 1 134 92" fill="none" stroke="var(--skill)" strokeWidth={3} strokeLinecap="round" />
-        <path d="M140 98 L132 91 L141 87" fill="none" stroke="var(--skill)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
-        <circle cx={160} cy={70} r={10} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} />
-        <text x={122} y={128} fill="var(--muted)" fontSize={9} fontWeight={700}>Mobilité &amp; Préhab</text>
+        <circle cx={180} cy={82} r={46} fill="none" stroke="var(--border-strong)" strokeWidth={2} strokeDasharray="5 5" />
+        <path d="M140 82 A40 40 0 0 1 212 56" fill="none" stroke="var(--accent)" strokeWidth={3.2} strokeLinecap="round" />
+        <path d="M220 82 A40 40 0 0 1 148 108" fill="none" stroke="var(--skill)" strokeWidth={3.2} strokeLinecap="round" />
+        <circle cx={180} cy={82} r={12} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} />
+        <Label x={180} y={150} text="Mobilité & protection tendineuse" tone="muted" size={9.5} />
       </>
     ),
   };
 }
 
 export function ExerciseDiagram({ exercise }: ExerciseDiagramProps) {
-  const meta = buildDiagram(exercise);
+  const meta = buildSpecificDiagram(exercise.id) ?? buildPatternDiagram(exercise);
 
   return (
     <div
@@ -313,18 +1137,18 @@ export function ExerciseDiagram({ exercise }: ExerciseDiagramProps) {
         borderColor: 'var(--border)',
       }}
     >
-      <div className="flex items-center justify-center px-3 py-2">
+      <div className="flex items-center justify-center px-2 py-2.5">
         <svg
-          viewBox="0 0 320 144"
-          className="h-[136px] w-full max-w-[320px]"
+          viewBox="0 0 360 176"
+          className="h-[168px] w-full max-w-[360px]"
           role="img"
-          aria-label={`Schéma biomécanique pour ${exercise.shortName}`}
+          aria-label={`Schéma biomécanique : ${meta.title} (${exercise.shortName})`}
         >
           {meta.svg}
         </svg>
       </div>
       <div
-        className="grid grid-cols-1 gap-1 border-t px-3 py-2 text-[11px] sm:grid-cols-2"
+        className="grid grid-cols-1 gap-1 border-t px-3 py-2.5 text-[11px] sm:grid-cols-2"
         style={{
           backgroundColor: 'var(--surface-elevated)',
           borderColor: 'var(--border)',

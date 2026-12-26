@@ -115,11 +115,15 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
 
-    // Tab 3: Progrès (Stats & Fun, Perfs, Forme, Outils)
+    // Tab 3: Progrès (Stats, Records, Progrès, Forme, Outils)
     await page.locator('#nav-tab-progress').click();
     await expect(page.locator('h1')).toHaveCount(1);
     expect(await page.locator('body').innerText()).toMatch(/Équivalents fun|Jalons|Heures totales/i);
+    await page.locator('#progress-subtab-records').click();
+    await expect(page.locator('#pr-wall-card')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
     await page.locator('#progress-subtab-perfs').click();
+    await expect(page.locator('#pr-history-card')).toBeVisible();
     await page.locator('button', { hasText: /Stretch/i }).first().click();
     await expect(page.locator('body')).toContainText(/90 kg|Straddle/i);
     await page.locator('#progress-subtab-form').click();
@@ -146,5 +150,6 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     expect((await request.post('/api/ai/coach-chat', { data: { message: 'test' } })).status()).toBe(401);
     expect((await request.post('/api/ai/analyze-video', { data: { exerciseId: 'weighted-dip' } })).status()).toBe(401);
     expect((await request.post('/api/ai/compare-form', { data: { exerciseId: 'weighted-dip' } })).status()).toBe(401);
+    expect((await request.post('/api/account/apply-migrations')).status()).toBe(401);
   });
 });

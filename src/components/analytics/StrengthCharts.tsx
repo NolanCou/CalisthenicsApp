@@ -48,15 +48,46 @@ export function StrengthCharts({
     const baseHsPr =
       personalRecords.find((p) => p.exerciseId === 'freestanding-handstand')?.value ?? 2;
 
-    const strengthByDate = new Map<string, { pullup?: number; dip?: number }>();
-    const holdByDate = new Map<string, { planche?: number; handstand?: number }>();
+    const strengthByDate = new Map<string, { sortKey: string; pullup?: number; dip?: number }>();
+    const holdByDate = new Map<string, { sortKey: string; planche?: number; handstand?: number }>();
+
+    const recordChrono = personalRecords
+      .slice()
+      .sort((a, b) => a.achievedAt.localeCompare(b.achievedAt));
+
+    for (const pr of recordChrono) {
+      const sortKey = pr.achievedAt.slice(0, 10);
+      if (pr.exerciseId === 'weighted-pullup' && pr.metricType === '1rm_kg' && pr.isStrict) {
+        const cur = strengthByDate.get(sortKey) ?? { sortKey };
+        cur.pullup = Math.max(cur.pullup ?? 0, pr.value);
+        strengthByDate.set(sortKey, cur);
+      }
+      if (pr.exerciseId === 'weighted-dip' && pr.metricType === '1rm_kg' && pr.isStrict) {
+        const cur = strengthByDate.get(sortKey) ?? { sortKey };
+        cur.dip = Math.max(cur.dip ?? 0, pr.value);
+        strengthByDate.set(sortKey, cur);
+      }
+      if (
+        (pr.exerciseId === 'adv-tuck-planche' || pr.exerciseId === 'tuck-planche-hold') &&
+        pr.metricType === 'hold_sec'
+      ) {
+        const cur = holdByDate.get(sortKey) ?? { sortKey };
+        cur.planche = Math.max(cur.planche ?? 0, pr.value);
+        holdByDate.set(sortKey, cur);
+      }
+      if (pr.exerciseId === 'freestanding-handstand' && pr.metricType === 'hold_sec') {
+        const cur = holdByDate.get(sortKey) ?? { sortKey };
+        cur.handstand = Math.max(cur.handstand ?? 0, pr.value);
+        holdByDate.set(sortKey, cur);
+      }
+    }
 
     const completed = sessions
       .filter((s) => Boolean(s.completedAt))
       .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate));
 
     for (const session of completed) {
-      const label = formatShortDate(session.completedAt ?? session.scheduledDate);
+      const sortKey = (session.completedAt ?? session.scheduledDate).slice(0, 10);
       for (const block of session.exercises) {
         for (const set of block.sets) {
           if (set.isWarmup || !set.completedAt || !set.isClean) continue;
@@ -66,28 +97,28 @@ export function StrengthCharts({
 
           if (block.exerciseId === 'weighted-pullup' && load > 0) {
             const e1rm = estimateStrict1RM(bodyweightKg, load, reps).added1RmKg;
-            const cur = strengthByDate.get(label) ?? {};
+            const cur = strengthByDate.get(sortKey) ?? { sortKey };
             cur.pullup = Math.max(cur.pullup ?? 0, Number(e1rm.toFixed(1)));
-            strengthByDate.set(label, cur);
+            strengthByDate.set(sortKey, cur);
           }
           if (block.exerciseId === 'weighted-dip' && load > 0) {
             const e1rm = estimateStrict1RM(bodyweightKg, load, reps).added1RmKg;
-            const cur = strengthByDate.get(label) ?? {};
+            const cur = strengthByDate.get(sortKey) ?? { sortKey };
             cur.dip = Math.max(cur.dip ?? 0, Number(e1rm.toFixed(1)));
-            strengthByDate.set(label, cur);
+            strengthByDate.set(sortKey, cur);
           }
           if (
             (block.exerciseId === 'adv-tuck-planche' || block.exerciseId === 'tuck-planche-hold') &&
             reps > 0
           ) {
-            const cur = holdByDate.get(label) ?? {};
+            const cur = holdByDate.get(sortKey) ?? { sortKey };
             cur.planche = Math.max(cur.planche ?? 0, reps);
-            holdByDate.set(label, cur);
+            holdByDate.set(sortKey, cur);
           }
           if (block.exerciseId === 'freestanding-handstand' && reps > 0) {
-            const cur = holdByDate.get(label) ?? {};
+            const cur = holdByDate.get(sortKey) ?? { sortKey };
             cur.handstand = Math.max(cur.handstand ?? 0, reps);
-            holdByDate.set(label, cur);
+            holdByDate.set(sortKey, cur);
           }
         }
       }
@@ -96,7 +127,10 @@ export function StrengthCharts({
     const sData: StrengthPoint[] = [];
     const hData: HoldPoint[] = [];
 
-    if (strengthByDate.size === 0) {
+    const sortedStrengthEntries = Array.from(strengthByDate.values()).sort((a, b) =>
+      a.sortKey.localeCompare(b.sortKey),
+    );
+    if (sortedStrengthEntries.length === 0) {
       sData.push(
         { date: 'Départ', pullup: basePullPr, dip: baseDipPr },
         { date: 'Actuel', pullup: basePullPr, dip: baseDipPr },
@@ -104,17 +138,20 @@ export function StrengthCharts({
     } else {
       let lastP = basePullPr;
       let lastD = baseDipPr;
-      for (const [date, vals] of strengthByDate.entries()) {
+      for (const vals of sortedStrengthEntries) {
         if (vals.pullup) lastP = vals.pullup;
         if (vals.dip) lastD = vals.dip;
-        sData.push({ date, pullup: lastP, dip: lastD });
+        sData.push({ date: formatShortDate(`${vals.sortKey}T12:00:00.000Z`), pullup: lastP, dip: lastD });
       }
       if (sData.length === 1) {
-        sData.unshift({ date: 'Base', pullup: basePullPr, dip: baseDipPr });
+        sData.push({ date: 'Actuel', pullup: lastP, dip: lastD });
       }
     }
 
-    if (holdByDate.size === 0) {
+    const sortedHoldEntries = Array.from(holdByDate.values()).sort((a, b) =>
+      a.sortKey.localeCompare(b.sortKey),
+    );
+    if (sortedHoldEntries.length === 0) {
       hData.push(
         { date: 'Départ', planche: basePlanchePr, handstand: baseHsPr },
         { date: 'Actuel', planche: basePlanchePr, handstand: baseHsPr },
@@ -122,13 +159,17 @@ export function StrengthCharts({
     } else {
       let lastPl = basePlanchePr;
       let lastHs = baseHsPr;
-      for (const [date, vals] of holdByDate.entries()) {
+      for (const vals of sortedHoldEntries) {
         if (vals.planche) lastPl = vals.planche;
         if (vals.handstand) lastHs = vals.handstand;
-        hData.push({ date, planche: lastPl, handstand: lastHs });
+        hData.push({
+          date: formatShortDate(`${vals.sortKey}T12:00:00.000Z`),
+          planche: lastPl,
+          handstand: lastHs,
+        });
       }
       if (hData.length === 1) {
-        hData.unshift({ date: 'Base', planche: basePlanchePr, handstand: baseHsPr });
+        hData.push({ date: 'Actuel', planche: lastPl, handstand: lastHs });
       }
     }
 

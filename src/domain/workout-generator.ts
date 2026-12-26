@@ -26,10 +26,46 @@ export type TrainableSessionType =
 
 type BlockSection = PlannedExerciseBlock['section'];
 
+export type ProgrammingPhase = 'base_habit' | 'transition' | 'structured_progression';
+
+export interface ProgrammingPhaseInfo {
+  phase: ProgrammingPhase;
+  label: string;
+  subtitle: string;
+  weekRangeLabel: string;
+}
+
+export function getProgrammingPhase(completedSessionsCount: number): ProgrammingPhaseInfo {
+  if (completedSessionsCount < 9) {
+    return {
+      phase: 'base_habit',
+      label: 'Phase 1 · Base habituelle',
+      subtitle: 'Fidèle à tes séances actuelles (circuits & top sets), sans Front Lever hors Bonus #6.',
+      weekRangeLabel: 'Sem. 1–3',
+    };
+  }
+  if (completedSessionsCount < 18) {
+    return {
+      phase: 'transition',
+      label: 'Phase 2 · Transition',
+      subtitle: 'Évolution progressive : plus d’équilibre actif et premiers blocs de force dédiés.',
+      weekRangeLabel: 'Sem. 4–6',
+    };
+  }
+  return {
+    phase: 'structured_progression',
+    label: 'Phase 3 · Optimisé',
+    subtitle: 'Programmation structurée en séries droites avec double progression +2,5 kg.',
+    weekRangeLabel: 'Sem. 7+',
+  };
+}
+
 interface ExerciseBlueprint {
   exerciseId: string;
   section: BlockSection;
   assistanceCue?: string;
+  restSecOverride?: number;
+  cuePrefix?: string;
 }
 
 const DEFAULT_WEIGHTED_LOAD_KG: Record<string, number> = {
@@ -62,7 +98,7 @@ export function getSessionTitle(
     case 'push_1_planche_hspu':
       return 'Push #1 — Planche & HSPU';
     case 'push_2_planche_dips':
-      return 'Push #2 — Planche & Dips lestés';
+      return 'Push #2 — SP & Dips lestés';
     case 'bonus_6':
       if (bonusModule === 'A_hs_mobility_compression') {
         return 'Bonus #6 — Front Lever & HS/Mobilité';
@@ -82,9 +118,88 @@ function buildBlueprints(
   activeBlock: AthleteProfile['activeBlock'],
   bonusModule: BonusModule,
   mode: ReadinessMode,
+  phase: ProgrammingPhase,
 ): ExerciseBlueprint[] {
+  const muDrill = activeBlock === 'peak_test' ? 'strict-muscle-up' : 'mu-band-strict';
+
   if (sessionType === 'pull_force_mu') {
-    const muDrill = activeBlock === 'peak_test' ? 'strict-muscle-up' : 'mu-band-strict';
+    if (phase === 'base_habit') {
+      return [
+        { exerciseId: 'warmup-wrist-prep', section: 'warmup' },
+        { exerciseId: 'warmup-scap-cars-band', section: 'warmup' },
+        { exerciseId: 'warmup-elbow-bicep-glide', section: 'warmup' },
+        { exerciseId: 'hs-chest-to-wall-line', section: 'handstand_fresh' },
+        {
+          exerciseId: muDrill,
+          section: 'main',
+          assistanceCue: muDrill === 'mu-band-strict' ? 'Élastique léger' : undefined,
+          cuePrefix: 'MU frais (jamais à l’échec) — ',
+        },
+        {
+          exerciseId: 'weighted-pullup',
+          section: 'main',
+          cuePrefix: 'Montée progressive → Top Set (2–3 reps ~85–90 %) puis back-off — ',
+        },
+        {
+          exerciseId: 'archer-pullup',
+          section: 'main',
+          restSecOverride: 90,
+          cuePrefix: 'Circuit Force Pull (2–3 tours, 1m30 repos) — ',
+        },
+        {
+          exerciseId: 'mu-explosive-high-pull',
+          section: 'main',
+          restSecOverride: 90,
+          cuePrefix: 'Circuit Force Pull (2–3 tours, 1m30 repos) — ',
+        },
+        {
+          exerciseId: 'band-one-arm-pullup',
+          section: 'main',
+          restSecOverride: 90,
+          cuePrefix: 'Circuit Force Pull (2–3 tours, 1m30 repos) — ',
+        },
+        {
+          exerciseId: 'active-dead-hang',
+          section: 'accessory_core_prehab',
+          cuePrefix: 'Finisher suspensions (ou swap vers Pyramide Pull-Ups) — ',
+        },
+        {
+          exerciseId: 'hollow-body-hold',
+          section: 'accessory_core_prehab',
+          cuePrefix: 'Gainage / compression (remplace le FL hors Bonus #6) — ',
+        },
+        { exerciseId: 'prehab-finger-glide-extensors', section: 'accessory_core_prehab' },
+        { exerciseId: 'prehab-elbow-bicep-wall-iso', section: 'accessory_core_prehab' },
+      ];
+    }
+
+    if (phase === 'transition') {
+      return [
+        { exerciseId: 'warmup-wrist-prep', section: 'warmup' },
+        { exerciseId: 'warmup-scap-cars-band', section: 'warmup' },
+        { exerciseId: 'warmup-thoracic-shoulder-opener', section: 'warmup' },
+        { exerciseId: 'warmup-elbow-bicep-glide', section: 'warmup' },
+        { exerciseId: 'hs-chest-to-wall-line', section: 'handstand_fresh' },
+        { exerciseId: 'mu-explosive-high-pull', section: 'main' },
+        {
+          exerciseId: muDrill,
+          section: 'main',
+          assistanceCue: muDrill === 'mu-band-strict' ? 'Élastique léger' : undefined,
+        },
+        { exerciseId: 'weighted-pullup', section: 'main' },
+        {
+          exerciseId: 'archer-pullup',
+          section: 'main',
+          restSecOverride: 105,
+          cuePrefix: 'Transition vers séries droites — ',
+        },
+        { exerciseId: 'active-dead-hang', section: 'accessory_core_prehab' },
+        { exerciseId: 'hollow-body-hold', section: 'accessory_core_prehab' },
+        { exerciseId: 'prehab-finger-glide-extensors', section: 'accessory_core_prehab' },
+        { exerciseId: 'prehab-elbow-bicep-wall-iso', section: 'accessory_core_prehab' },
+      ];
+    }
+
     return [
       { exerciseId: 'warmup-wrist-prep', section: 'warmup' },
       { exerciseId: 'warmup-scap-cars-band', section: 'warmup' },
@@ -105,6 +220,58 @@ function buildBlueprints(
   }
 
   if (sessionType === 'push_1_planche_hspu') {
+    if (phase === 'base_habit') {
+      return [
+        { exerciseId: 'warmup-wrist-prep', section: 'warmup' },
+        { exerciseId: 'warmup-scap-cars-band', section: 'warmup' },
+        { exerciseId: 'warmup-thoracic-shoulder-opener', section: 'warmup' },
+        { exerciseId: 'warmup-elbow-bicep-glide', section: 'warmup' },
+        { exerciseId: 'hs-chest-to-wall-line', section: 'handstand_fresh' },
+        { exerciseId: 'hs-back-to-wall', section: 'handstand_fresh' },
+        {
+          exerciseId: 'adv-tuck-planche',
+          section: 'main',
+          cuePrefix: 'Circuit Push (2–3 tours) : HS → Adv Tuck → Pike PU → Lean → Wall HSPU — ',
+        },
+        {
+          exerciseId: 'elevated-pike-pushup',
+          section: 'main',
+          cuePrefix: 'Circuit Push (tour) — ',
+        },
+        {
+          exerciseId: 'wall-toe-planche-lean',
+          section: 'main',
+          cuePrefix: 'Circuit Push (2e stimulus Planche du tour) — ',
+        },
+        {
+          exerciseId: 'chest-to-wall-hspu',
+          section: 'main',
+          cuePrefix: 'Circuit Push (fin de tour) — ',
+        },
+        { exerciseId: 'seated-straddle-leg-lifts', section: 'accessory_core_prehab' },
+        { exerciseId: 'warmup-straddle-pancake', section: 'accessory_core_prehab' },
+        { exerciseId: 'prehab-banded-facepull-er', section: 'accessory_core_prehab' },
+      ];
+    }
+
+    if (phase === 'transition') {
+      return [
+        { exerciseId: 'warmup-wrist-prep', section: 'warmup' },
+        { exerciseId: 'warmup-scap-cars-band', section: 'warmup' },
+        { exerciseId: 'warmup-thoracic-shoulder-opener', section: 'warmup' },
+        { exerciseId: 'warmup-elbow-bicep-glide', section: 'warmup' },
+        { exerciseId: 'hs-chest-to-wall-line', section: 'handstand_fresh' },
+        { exerciseId: 'hs-heel-toe-pulls', section: 'handstand_fresh' },
+        { exerciseId: 'adv-tuck-planche', section: 'main' },
+        { exerciseId: 'elevated-pike-pushup', section: 'main' },
+        { exerciseId: 'wall-toe-planche-lean', section: 'main' },
+        { exerciseId: 'chest-to-wall-hspu', section: 'main' },
+        { exerciseId: 'seated-straddle-leg-lifts', section: 'accessory_core_prehab' },
+        { exerciseId: 'warmup-straddle-pancake', section: 'accessory_core_prehab' },
+        { exerciseId: 'prehab-banded-facepull-er', section: 'accessory_core_prehab' },
+      ];
+    }
+
     return [
       { exerciseId: 'warmup-wrist-prep', section: 'warmup' },
       { exerciseId: 'warmup-scap-cars-band', section: 'warmup' },
@@ -123,6 +290,71 @@ function buildBlueprints(
   }
 
   if (sessionType === 'push_2_planche_dips') {
+    if (phase === 'base_habit') {
+      const list: ExerciseBlueprint[] = [
+        { exerciseId: 'warmup-wrist-prep', section: 'warmup' },
+        { exerciseId: 'warmup-scap-cars-band', section: 'warmup' },
+        { exerciseId: 'warmup-thoracic-shoulder-opener', section: 'warmup' },
+        { exerciseId: 'warmup-elbow-bicep-glide', section: 'warmup' },
+        {
+          exerciseId: 'hs-back-to-wall',
+          section: 'handstand_fresh',
+          cuePrefix: 'Bloc SP : volume HS dos au mur — ',
+        },
+        {
+          exerciseId: 'freestanding-handstand',
+          section: 'handstand_fresh',
+          cuePrefix: 'Bloc SP : essais HS libre + décollements — ',
+        },
+        {
+          exerciseId: 'hs-tuck-hold',
+          section: 'handstand_fresh',
+          cuePrefix: 'Bloc SP : hold Tuck Handstand — ',
+        },
+        {
+          exerciseId: 'tuck-planche-pushup',
+          section: 'main',
+          cuePrefix: 'Fin de bloc SP (ou swap Tuck / Lean) — ',
+        },
+        { exerciseId: 'pseudo-planche-pushup', section: 'main' },
+        {
+          exerciseId: 'weighted-dip',
+          section: 'main',
+          cuePrefix: 'Montée progressive → Top Set (1–3 reps strictes ~85–90 %) + back-off — ',
+        },
+      ];
+      if (activeBlock === 'streetlifting') {
+        list.push({
+          exerciseId: 'pause-top-pullup',
+          section: 'main',
+          cuePrefix: 'Rappel lesté alterné Dips/Tractions — ',
+        });
+      }
+      list.push(
+        { exerciseId: 'hollow-body-hold', section: 'accessory_core_prehab' },
+        { exerciseId: 'prehab-wrist-eccentric-curl', section: 'accessory_core_prehab' },
+        { exerciseId: 'prehab-banded-facepull-er', section: 'accessory_core_prehab' },
+      );
+      return list;
+    }
+
+    if (phase === 'transition') {
+      return [
+        { exerciseId: 'warmup-wrist-prep', section: 'warmup' },
+        { exerciseId: 'warmup-scap-cars-band', section: 'warmup' },
+        { exerciseId: 'warmup-thoracic-shoulder-opener', section: 'warmup' },
+        { exerciseId: 'warmup-elbow-bicep-glide', section: 'warmup' },
+        { exerciseId: 'hs-heel-toe-pulls', section: 'handstand_fresh' },
+        { exerciseId: 'hs-tuck-hold', section: 'handstand_fresh' },
+        { exerciseId: 'tuck-planche-pushup', section: 'main' },
+        { exerciseId: 'pseudo-planche-pushup', section: 'main' },
+        { exerciseId: 'weighted-dip', section: 'main' },
+        { exerciseId: 'hollow-body-hold', section: 'accessory_core_prehab' },
+        { exerciseId: 'prehab-wrist-eccentric-curl', section: 'accessory_core_prehab' },
+        { exerciseId: 'prehab-banded-facepull-er', section: 'accessory_core_prehab' },
+      ];
+    }
+
     return [
       { exerciseId: 'warmup-wrist-prep', section: 'warmup' },
       { exerciseId: 'warmup-scap-cars-band', section: 'warmup' },
@@ -153,6 +385,7 @@ function buildBlueprints(
     return [
       ...baseBonus,
       { exerciseId: 'freestanding-handstand', section: 'handstand_fresh' },
+      { exerciseId: 'hs-tuck-hold', section: 'handstand_fresh' },
       { exerciseId: 'warmup-straddle-pancake', section: 'accessory_core_prehab' },
       { exerciseId: 'seated-straddle-leg-lifts', section: 'accessory_core_prehab' },
       { exerciseId: 'hanging-toes-to-bar-lsit', section: 'accessory_core_prehab' },
@@ -163,6 +396,7 @@ function buildBlueprints(
     return [
       ...baseBonus,
       { exerciseId: 'pause-bottom-dip', section: 'main' },
+      { exerciseId: 'pause-top-pullup', section: 'main' },
       { exerciseId: 'prehab-banded-facepull-er', section: 'accessory_core_prehab' },
     ];
   }
@@ -407,11 +641,15 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
   }
   const avoidTendons = Array.from(avoidTendonsSet);
 
+  const completedCount = pastSessions.filter((s) => Boolean(s.completedAt)).length;
+  const phaseInfo = getProgrammingPhase(completedCount);
+
   const blueprints = buildBlueprints(
     sessionType,
     profile.activeBlock,
     profile.bonusModule,
     mode,
+    phaseInfo.phase,
   );
 
   const exercises: PlannedExerciseBlock[] = [];
@@ -603,10 +841,14 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
         tempoOrPauseTag: tempoTag,
         ...(assistanceCue ? { assistanceCue: truncate(assistanceCue, 120) } : {}),
         isClean: true,
-        restSec: clampInt(ex.defaultRestSec, 0, 360),
+        restSec: clampInt(blueprint.restSecOverride ?? ex.defaultRestSec, 0, 360),
       });
       setOrder += 1;
     }
+
+    const finalProgressionCue = blueprint.cuePrefix
+      ? `${blueprint.cuePrefix}${progressionCue}`
+      : progressionCue;
 
     exercises.push({
       exerciseId: ex.id,
@@ -618,7 +860,7 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
         ? { substitutedReason: truncate(resolved.reason, 160) }
         : {}),
       ...(past?.summary ? { lastSessionSummary: past.summary } : {}),
-      progressionCue: truncate(progressionCue, 220),
+      progressionCue: truncate(finalProgressionCue, 220),
       sets,
     });
   });

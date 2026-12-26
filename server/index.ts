@@ -184,6 +184,112 @@ app.post('/api/ai/save-key', async (req: Request, res: Response) => {
   }
 });
 
+const ONE_TIME_SESSION_RESET_KEY = 'sessionHistoryResetV1';
+
+async function deleteOwnerCollectionDocs(
+  collectionName: string,
+  uid: string,
+): Promise<number> {
+  const snap = await adminDb
+    .collection(collectionName)
+    .where('ownerId', '==', uid)
+    .get();
+  if (snap.empty) {
+    return 0;
+  }
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < snap.docs.length; i += CHUNK_SIZE) {
+    const batch = adminDb.batch();
+    const slice = snap.docs.slice(i, i + CHUNK_SIZE);
+    for (const d of slice) {
+      batch.delete(d.ref);
+    }
+    await batch.commit();
+  }
+  return snap.size;
+}
+
+app.post('/api/account/apply-migrations', async (req: Request, res: Response) => {
+  const decoded = await requireAuth(req, res);
+  if (!decoded) {
+    return;
+  }
+
+  const uid = decoded.uid;
+  const nowIso = new Date().toISOString();
+  const migrationRef = adminDb.collection('user_migrations').doc(uid);
+
+  let shouldRun = false;
+  try {
+    shouldRun = await adminDb.runTransaction(async (tx) => {
+      const snap = await tx.get(migrationRef);
+      if (snap.exists && snap.data()?.[ONE_TIME_SESSION_RESET_KEY] === true) {
+        return false;
+      }
+      tx.set(
+        migrationRef,
+        {
+          ownerId: uid,
+          [ONE_TIME_SESSION_RESET_KEY]: true,
+          appliedAt: nowIso,
+        },
+        { merge: true },
+      );
+      return true;
+    });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.warn('Failed to claim one-time migration:', msg);
+    res.status(500).json({
+      error: 'Impossible d’appliquer la mise à jour du compte pour le moment.',
+    });
+    return;
+  }
+
+  if (!shouldRun) {
+    res.json({ ok: true, applied: false });
+    return;
+  }
+
+  try {
+    const [workoutSessions, climbingLogs, tendonCheckins] = await Promise.all([
+      deleteOwnerCollectionDocs('workout_sessions', uid),
+      deleteOwnerCollectionDocs('climbing_logs', uid),
+      deleteOwnerCollectionDocs('tendon_checkins', uid),
+    ]);
+
+    const profileRef = adminDb.collection('athlete_profiles').doc(uid);
+    const profileSnap = await profileRef.get();
+    if (profileSnap.exists) {
+      await profileRef.update({
+        weeksSinceDeload: 0,
+        deloadActive: false,
+        deloadSnoozedWeeks: 0,
+        updatedAt: nowIso,
+      });
+    }
+
+    res.json({
+      ok: true,
+      applied: true,
+      deleted: {
+        workoutSessions,
+        climbingLogs,
+        tendonCheckins,
+      },
+    });
+  } catch (error: unknown) {
+    await migrationRef
+      .set({ [ONE_TIME_SESSION_RESET_KEY]: false }, { merge: true })
+      .catch(() => {});
+    const msg = error instanceof Error ? error.message : String(error);
+    console.warn('One-time session reset migration failed:', msg);
+    res.status(500).json({
+      error: 'Impossible d’appliquer la mise à jour du compte pour le moment.',
+    });
+  }
+});
+
 app.post('/api/ai/analyze-video', async (req: Request, res: Response) => {
   const decoded = await requireAuth(req, res);
   if (!decoded) {

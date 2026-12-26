@@ -41,6 +41,7 @@ export function CoachPage({
     saveAiApiKey,
     updateProfile,
     setExercisePreference,
+    resetTrainingHistory,
     getIdToken,
     recordAiEntry,
     applyAiActions,
@@ -157,6 +158,7 @@ export function CoachPage({
             onSetPreference={async (exId, status) => {
               await setExercisePreference(exId, status);
             }}
+            onResetTrainingHistory={resetTrainingHistory}
             onToggleTheme={toggleTheme}
             onSignIn={async () => {
               await signInWithGoogle();

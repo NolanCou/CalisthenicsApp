@@ -109,7 +109,7 @@ export function createDefaultAthleteProfile(ownerId: string = DEFAULT_OWNER_ID):
     goalMode: 'realistic',
     bonusSessionEnabled: false,
     bonusModule: 'A_hs_mobility_compression',
-    weeksSinceDeload: 2,
+    weeksSinceDeload: 0,
     deloadIntervalWeeks: 5,
     deloadActive: false,
     deloadSnoozedWeeks: 0,
@@ -323,72 +323,12 @@ export function createDefaultBodyweightLogs(ownerId: string = DEFAULT_OWNER_ID):
   ];
 }
 
-export function createDefaultClimbingLogs(ownerId: string = DEFAULT_OWNER_ID): ClimbingLog[] {
-  return [
-    {
-      id: 'climb-base-1',
-      ownerId,
-      loggedAt: '2026-12-18T19:00:00.000Z',
-      durationMin: 120,
-      intensityRpe: 7,
-      dominantStyle: 'overhang_physical',
-      fingersState: 'yellow',
-      elbowsState: 'green',
-      notes: 'Bloc dévers modéré, légère chauffe poulies en fin de séance.',
-    },
-    {
-      id: 'climb-base-2',
-      ownerId,
-      loggedAt: '2026-12-22T19:00:00.000Z',
-      durationMin: 120,
-      intensityRpe: 6,
-      dominantStyle: 'slab_technical',
-      fingersState: 'green',
-      elbowsState: 'green',
-      notes: 'Séance dalle/équilibre, faible charge doigts.',
-    },
-  ];
+export function createDefaultClimbingLogs(_ownerId: string = DEFAULT_OWNER_ID): ClimbingLog[] {
+  return [];
 }
 
-export function createDefaultTendonCheckins(ownerId: string = DEFAULT_OWNER_ID): TendonCheckin[] {
-  return [
-    {
-      id: 'checkin-base-1',
-      ownerId,
-      loggedAt: '2026-12-14T10:00:00.000Z',
-      energyScore: 4,
-      anteriorShoulders: 'green',
-      elbowsBiceps: 'green',
-      wrists: 'green',
-      fingersForearms: 'green',
-      computedMode: 'full_send',
-      adjustmentSummary: 'Tous les voyants verts — poussée maximale autorisée.',
-    },
-    {
-      id: 'checkin-base-2',
-      ownerId,
-      loggedAt: '2026-12-19T10:00:00.000Z',
-      energyScore: 3,
-      anteriorShoulders: 'green',
-      elbowsBiceps: 'green',
-      wrists: 'yellow',
-      fingersForearms: 'yellow',
-      computedMode: 'standard',
-      adjustmentSummary: 'Poignets et doigts légèrement chargés post-bloc — échauffement étendu.',
-    },
-    {
-      id: 'checkin-base-3',
-      ownerId,
-      loggedAt: '2026-12-23T10:00:00.000Z',
-      energyScore: 4,
-      anteriorShoulders: 'green',
-      elbowsBiceps: 'green',
-      wrists: 'green',
-      fingersForearms: 'green',
-      computedMode: 'full_send',
-      adjustmentSummary: 'Récupération complète après dalle technique.',
-    },
-  ];
+export function createDefaultTendonCheckins(_ownerId: string = DEFAULT_OWNER_ID): TendonCheckin[] {
+  return [];
 }
 
 export function createDefaultWeeklySchedule(ownerId: string = DEFAULT_OWNER_ID): WeeklySchedule {

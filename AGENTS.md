@@ -30,7 +30,7 @@ Ce dépôt héberge une PWA mobile-first de suivi et de programmation **Streetli
 │   │   ├── stats.ts                 # Statistiques cumulées, équivalents fun & jalons/badges
 │   │   └── index.ts                 # Exports publics propres du moteur
 │   ├── data/
-│   │   ├── exercises.ts             # Catalogue riche (55 exos : Rep Clean, tips, risques tendineux, fallbacks)
+│   │   ├── exercises.ts             # Catalogue riche (61 exos standardisés : Rep Clean, noms standards, requêtes démo, fallbacks)
 │   │   └── equipment-profiles.ts    # Presets Salle Street, Parc, Maison, Vacances
 │   ├── lib/
 │   │   ├── firebase.ts              # Auth Google (signInWithPopup uniquement) + Firestore persistentLocalCache

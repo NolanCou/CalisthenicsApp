@@ -377,7 +377,9 @@ export function SegmentedTabs<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.value)}
-            className="flex min-h-[48px] flex-col items-center justify-center rounded-xl px-2 text-xs font-bold transition-colors"
+            className={`flex min-h-[48px] flex-col items-center justify-center rounded-xl font-bold transition-colors whitespace-nowrap ${
+              options.length >= 5 ? 'px-1 text-[11px]' : 'px-2 text-xs'
+            }`}
             style={{
               backgroundColor: active ? 'var(--accent)' : 'transparent',
               color: active ? 'var(--accent-ink)' : 'var(--muted)',

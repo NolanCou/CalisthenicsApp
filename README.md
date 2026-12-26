@@ -17,8 +17,9 @@ Application Web Progressive (PWA) mobile-first conçue pour piloter ton entraîn
 - **Autorégulation tendineuse** : check-in pré-séance en 10 s (*Full Send / Standard / Protection*), feux tendineux sur 4 semaines (alerte dès 3 séances jaune/rouge consécutives), mini-log escalade 15 s et gestion du deload.
 - **Double progression 2,5 kg** : validation stricte `Rep Clean` + `RPE ≤ 8,5`, paliers tempo/pause automatiques en cas de plateau, gammes d'échauffement et calculateur visuel de disques.
 - **Statistiques & jalons fun** : heures cumulées (Street + Escalade), taux de propreté, tonnage lesté, temps isométrique, série active, top exercices, équivalents ludiques (voitures soulevées, tours Eiffel grimpées…) et badges à débloquer.
-- **Suivi de la forme & comparateur vidéo** : archive tes clips `.MOV` / `.MP4` localement sur ton appareil, compare 2 tentatives côte à côte au ralenti (`0.25×` / `0.5×` / `1×`), suis ton score de forme et lance un bilan comparatif IA.
-- **Mobile-first & hors-ligne** : cibles tactiles ≥ 48 px (mains magnésiées), thème sombre sportif + mode clair plein soleil, chronomètre de repos auto et chrono isométrique (bips Web Audio + maintien de l'écran actif).
+- **Mur des records séparé de la progression** : un onglet **Records** dédié aux seuls meilleurs PR stricts, et un onglet **Progrès** regroupant objectifs, courbes temporelles et historique complet des anciens records.
+- **Suivi de la forme & juge vidéo strict** : archive tes clips `.MOV` / `.MP4` localement sur ton appareil, compare 2 tentatives côte à côte au ralenti (`0.25×` / `0.5×` / `1×`), suis ton score de forme et lance une vérification stricte (jusqu'à 20 images clés haute netteté, garde-fou anti-faux-positif).
+- **Mobile-first & hors-ligne** : cibles tactiles ≥ 48 px (mains magnésiées), thème sombre sportif + mode clair plein soleil, schémas SVG dédiés (y compris échauffements & préhab), chronos repos et isométrique.
 
 ## Structure épurée du dépôt
 
@@ -30,7 +31,7 @@ CalisthenicsApp/
 ├── server/                 # Backend sécurisé (auth, coffre clé IA, analyse & comparaison vidéo)
 ├── src/
 │   ├── domain/             # Moteur métier 100 % pur (schémas Zod, planning, stats, progression…)
-│   ├── data/               # Catalogue (55 exercices) et profils matériel (dont Mode Vacances)
+│   ├── data/               # Catalogue (61 exercices standardisés) et profils matériel (dont Mode Vacances)
 │   ├── lib/                # Synchronisation, audio/Wake Lock, extraction vidéo, coffre vidéo local
 │   ├── components/         # Composants UI modulaires (workout, planning, analytics, coach, ui)
 │   └── pages/              # Les 4 onglets (Entraînement, Setup, Progrès, Coach IA)

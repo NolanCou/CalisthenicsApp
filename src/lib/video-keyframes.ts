@@ -92,9 +92,10 @@ export async function extractVideoKeyframes(
     throw new Error('Sélectionne une vidéo valide (.MOV, .MP4 ou .WebM).');
   }
 
-  const frameCount = Math.min(16, Math.max(12, options.targetFrames ?? 14));
-  const maxWidth = Math.min(960, Math.max(320, options.maxWidth ?? 640));
-  const jpegQuality = Math.min(0.85, Math.max(0.4, options.jpegQuality ?? 0.65));
+  const frameCount = Math.min(24, Math.max(12, options.targetFrames ?? 20));
+  const maxWidth = Math.min(1024, Math.max(320, options.maxWidth ?? 840));
+  const maxEdge = Math.min(1024, Math.max(maxWidth, 960));
+  const jpegQuality = Math.min(0.88, Math.max(0.4, options.jpegQuality ?? 0.78));
 
   const objectUrl = URL.createObjectURL(file);
   const video = document.createElement('video');
@@ -122,7 +123,8 @@ export async function extractVideoKeyframes(
 
     const sourceWidth = video.videoWidth || maxWidth;
     const sourceHeight = video.videoHeight || Math.round((maxWidth * 9) / 16);
-    const scale = sourceWidth > maxWidth ? maxWidth / sourceWidth : 1;
+    const largestSide = Math.max(sourceWidth, sourceHeight);
+    const scale = largestSide > maxEdge ? maxEdge / largestSide : 1;
     const targetWidth = Math.max(1, Math.round(sourceWidth * scale));
     const targetHeight = Math.max(1, Math.round(sourceHeight * scale));
 

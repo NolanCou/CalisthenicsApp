@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { ClimbingLog, TendonCheckin, TrafficLight } from '../../domain/schemas.js';
 import { Badge, Button, Card, TrafficLightSelector } from '../ui/Primitives.tsx';
@@ -64,6 +64,15 @@ export function CheckInCard({
     activeCheckin?.fingersForearms ?? 'green',
   );
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!activeCheckin) return;
+    setEnergyScore(activeCheckin.energyScore);
+    setAnteriorShoulders(activeCheckin.anteriorShoulders);
+    setElbowsBiceps(activeCheckin.elbowsBiceps);
+    setWrists(activeCheckin.wrists);
+    setFingersForearms(activeCheckin.fingersForearms);
+  }, [activeCheckin]);
 
   const preview = useMemo(
     () => previewReadiness(energyScore, [anteriorShoulders, elbowsBiceps, wrists, fingersForearms]),
@@ -251,7 +260,11 @@ export function CheckInCard({
             onClick={() => void handleValidate()}
           >
             <CheckCircle2 size={18} />
-            {submitting ? 'Ajustement...' : 'Valider le check-in'}
+            {submitting
+              ? 'Ajustement...'
+              : activeCheckin
+                ? 'Mettre à jour le check-in du jour'
+                : 'Valider le check-in'}
           </Button>
         </div>
       ) : null}

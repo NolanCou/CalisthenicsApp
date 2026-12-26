@@ -1,5 +1,5 @@
 import { AlertTriangle, ShieldCheck } from 'lucide-react';
-import type { TendonTrafficLightResult } from '../../domain/index.js';
+import { deduplicateByCalendarDay, type TendonTrafficLightResult } from '../../domain/index.js';
 import type { TendonCheckin, TendonZone, TrafficLight } from '../../domain/schemas.js';
 import { Card, SectionHeader } from '../ui/Primitives.tsx';
 import {
@@ -32,8 +32,7 @@ export function TendonTrafficLightGrid({
   checkins,
   tendonSummary,
 }: TendonTrafficLightGridProps) {
-  const recent = checkins
-    .slice()
+  const recent = deduplicateByCalendarDay(checkins)
     .sort((a, b) => a.loggedAt.localeCompare(b.loggedAt))
     .slice(-8);
 

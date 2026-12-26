@@ -58,6 +58,7 @@ export function VideoAnalyzerPanel({
   );
   const [loadInput, setLoadInput] = useState('');
   const [repsInput, setRepsInput] = useState('');
+  const [athleteNotes, setAthleteNotes] = useState('');
   const [frames, setFrames] = useState<
     Array<{ timestampSec: number; mimeType: 'image/jpeg'; base64Data: string }>
   >([]);
@@ -108,7 +109,11 @@ export function VideoAnalyzerPanel({
     setFileName(file.name);
     setExtracting(true);
     try {
-      const extracted = await extractVideoKeyframes(file, { targetFrames: 14 });
+      const extracted = await extractVideoKeyframes(file, {
+        targetFrames: 20,
+        maxWidth: 840,
+        jpegQuality: 0.78,
+      });
       if (extracted.frames.length === 0) {
         setError('Aucune image clé extraite depuis cette vidéo.');
         return;
@@ -177,6 +182,7 @@ export function VideoAnalyzerPanel({
           exerciseId: selectedExercise.id,
           exerciseName: selectedExercise.name,
           cleanRepChecklist: selectedExercise.cleanRepChecklist,
+          ...(athleteNotes.trim() ? { athleteNotes: athleteNotes.trim() } : {}),
           ...(loadKg !== undefined ? { loadKg } : {}),
           frames,
         }),
@@ -337,6 +343,29 @@ export function VideoAnalyzerPanel({
             </div>
           </div>
 
+          <div>
+            <label
+              htmlFor="video-notes-input"
+              className="mb-1 block text-[11px] font-bold"
+              style={{ color: 'var(--muted)' }}
+            >
+              Point à vérifier (opt.)
+            </label>
+            <input
+              id="video-notes-input"
+              type="text"
+              value={athleteNotes}
+              onChange={(e) => setAthleteNotes(e.target.value)}
+              placeholder="ex : vérifier si le menton passe la barre, absence de kip..."
+              className="min-h-[48px] w-full rounded-xl border px-3 text-xs"
+              style={{
+                backgroundColor: 'var(--surface-muted)',
+                borderColor: 'var(--border)',
+                color: 'var(--ink)',
+              }}
+            />
+          </div>
+
           <label
             htmlFor="video-file-input"
             className="flex min-h-[76px] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed p-4 text-center"
@@ -357,7 +386,7 @@ export function VideoAnalyzerPanel({
                   {fileName ? `Clip chargé : ${fileName}` : 'Choisir une vidéo (.MOV / .MP4)'}
                 </span>
                 <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                  12 à 16 images extraites directement sur ton téléphone
+                  Jusqu’à 20 images clés haute netteté extraites localement
                 </span>
               </>
             )}
@@ -383,13 +412,23 @@ export function VideoAnalyzerPanel({
               </div>
               <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
                 {previewUrls.map((src, idx) => (
-                  <img
+                  <div
                     key={idx}
-                    src={src}
-                    alt={`Image clé ${idx + 1}`}
-                    className="h-20 w-16 shrink-0 rounded-xl border object-cover"
-                    style={{ borderColor: 'var(--border)' }}
-                  />
+                    className="relative h-24 w-16 shrink-0 overflow-hidden rounded-xl border"
+                    style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-elevated)' }}
+                  >
+                    <img
+                      src={src}
+                      alt={`Image clé #${idx + 1}`}
+                      className="h-full w-full object-cover"
+                    />
+                    <span
+                      className="font-mono-num absolute right-0 bottom-0 left-0 px-1 py-0.5 text-center text-[9px] font-bold"
+                      style={{ backgroundColor: 'rgba(11, 13, 16, 0.78)', color: '#f3f5f8' }}
+                    >
+                      #{idx + 1} · {(frames[idx]?.timestampSec ?? 0).toFixed(1)}s
+                    </span>
+                  </div>
                 ))}
               </div>
             </div>

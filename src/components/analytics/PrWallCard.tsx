@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Award, BadgeCheck, Plus, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Award, BadgeCheck, Plus, ShieldCheck } from 'lucide-react';
+import { calculateRelativeStrengthPercent, getBestPersonalRecords } from '../../domain/index.js';
 import type { Exercise, PersonalRecord } from '../../domain/schemas.js';
 import { Badge, Button, Card, SectionHeader } from '../ui/Primitives.tsx';
 import { formatShortDate, formatWeightKg } from '../ui/domain-labels.ts';
@@ -19,6 +20,7 @@ interface PrWallCardProps {
     aiVideoVerified: boolean;
     notes?: string;
   }) => Promise<void> | void;
+  onOpenHistory?: () => void;
 }
 
 export function PrWallCard({
@@ -26,6 +28,7 @@ export function PrWallCard({
   catalog,
   currentWeightKg,
   onAddPr,
+  onOpenHistory,
 }: PrWallCardProps) {
   const [showForm, setShowForm] = useState(false);
   const [exerciseId, setExerciseId] = useState('weighted-pullup');
@@ -35,9 +38,7 @@ export function PrWallCard({
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const sorted = records
-    .slice()
-    .sort((a, b) => b.achievedAt.localeCompare(a.achievedAt));
+  const bestRecords = getBestPersonalRecords(records);
 
   async function handleSubmit() {
     const parsed = Number(value.replace(',', '.'));
@@ -191,52 +192,74 @@ export function PrWallCard({
       ) : null}
 
       <div className="space-y-2.5">
-        {sorted.map((pr) => (
-          <div
-            key={pr.id}
-            id={`pr-item-${pr.id}`}
-            className="rounded-2xl border p-3"
-            style={{ backgroundColor: 'var(--surface-muted)', borderColor: 'var(--border)' }}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold" style={{ color: 'var(--ink)' }}>
-                  {pr.exerciseName}
-                </p>
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  <Badge tone={pr.isStrict ? 'ok' : 'warn'}>
-                    <Award size={11} />
-                    {pr.isStrict ? 'Strict' : 'Non strict'}
-                  </Badge>
-                  {pr.aiVideoVerified ? (
-                    <Badge tone="skill">
-                      <BadgeCheck size={11} />
-                      Vidéo vérifiée IA
+        {bestRecords.map((pr) => {
+          const pctBw =
+            pr.metricType === '1rm_kg'
+              ? calculateRelativeStrengthPercent(pr.bodyweightAtPr, pr.value)
+              : null;
+          return (
+            <div
+              key={pr.id}
+              id={`pr-item-${pr.id}`}
+              className="rounded-2xl border p-3"
+              style={{ backgroundColor: 'var(--surface-muted)', borderColor: 'var(--border)' }}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-extrabold" style={{ color: 'var(--ink)' }}>
+                    {pr.exerciseName}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    <Badge tone={pr.isStrict ? 'ok' : 'warn'}>
+                      <Award size={11} />
+                      {pr.isStrict ? 'Strict' : 'Non strict'}
                     </Badge>
-                  ) : null}
+                    {pr.aiVideoVerified ? (
+                      <Badge tone="skill">
+                        <BadgeCheck size={11} />
+                        Vidéo vérifiée IA
+                      </Badge>
+                    ) : null}
+                    {pctBw !== null ? (
+                      <Badge tone="neutral">{pctBw.toFixed(0)} % PDC</Badge>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="font-mono-num text-lg font-extrabold" style={{ color: 'var(--accent)' }}>
+                    {pr.unit === 'kg'
+                      ? `+${formatWeightKg(pr.value)}`
+                      : pr.unit === 'sec'
+                        ? `${pr.value.toString().replace('.', ',')} s`
+                        : `${pr.value} reps`}
+                  </p>
+                  <p className="font-mono-num text-[10px]" style={{ color: 'var(--muted)' }}>
+                    {formatShortDate(pr.achievedAt)} • {formatWeightKg(pr.bodyweightAtPr)}
+                  </p>
                 </div>
               </div>
-              <div className="shrink-0 text-right">
-                <p className="font-mono-num text-lg font-extrabold" style={{ color: 'var(--accent)' }}>
-                  {pr.unit === 'kg'
-                    ? `+${formatWeightKg(pr.value)}`
-                    : pr.unit === 'sec'
-                      ? `${pr.value.toString().replace('.', ',')} s`
-                      : `${pr.value} reps`}
+              {pr.notes ? (
+                <p className="mt-2 text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
+                  {pr.notes}
                 </p>
-                <p className="font-mono-num text-[10px]" style={{ color: 'var(--muted)' }}>
-                  {formatShortDate(pr.achievedAt)} • {formatWeightKg(pr.bodyweightAtPr)}
-                </p>
-              </div>
+              ) : null}
             </div>
-            {pr.notes ? (
-              <p className="mt-2 text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
-                {pr.notes}
-              </p>
-            ) : null}
-          </div>
-        ))}
+          );
+        })}
       </div>
+
+      {onOpenHistory ? (
+        <Button
+          id="pr-wall-open-history-btn"
+          variant="ghost"
+          fullWidth
+          className="mt-3"
+          onClick={onOpenHistory}
+        >
+          <span>Voir l’historique des anciens records dans Progrès</span>
+          <ArrowRight size={15} />
+        </Button>
+      ) : null}
     </Card>
   );
 }

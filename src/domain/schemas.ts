@@ -188,6 +188,8 @@ export const ExerciseSchema = z.object({
   id: z.string().min(1).max(120),
   name: z.string().min(1).max(120),
   shortName: z.string().min(1).max(40),
+  standardName: z.string().min(1).max(120).optional(),
+  videoSearchQuery: z.string().min(1).max(160).optional(),
   category: ExerciseCategorySchema,
   metricType: ExerciseMetricTypeSchema,
   tier: ExerciseDifficultyTierSchema,

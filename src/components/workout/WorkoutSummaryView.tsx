@@ -245,7 +245,9 @@ export function WorkoutSummaryView({
         </p>
 
         <div className="mt-3 space-y-2">
-          {session.exercises.map((block) => {
+          {Array.from(
+            new Map(session.exercises.map((block) => [block.exerciseId, block])).values(),
+          ).map((block) => {
             const ex = catalogMap.get(block.exerciseId);
             if (!ex) return null;
             const currentStatus = prefMap.get(ex.id) ?? 'neutral';
@@ -268,7 +270,7 @@ export function WorkoutSummaryView({
                     aria-label={`Aimer ${ex.shortName}`}
                     aria-pressed={currentStatus === 'pinned'}
                     onClick={() => void onRateExercise(ex.id, currentStatus === 'pinned' ? 'neutral' : 'pinned')}
-                    className="flex h-11 w-11 items-center justify-center rounded-xl border transition-colors"
+                    className="flex h-12 w-12 items-center justify-center rounded-xl border transition-colors"
                     style={{
                       backgroundColor: currentStatus === 'pinned' ? 'var(--ok-soft)' : 'var(--surface)',
                       borderColor: currentStatus === 'pinned' ? 'var(--ok)' : 'var(--border)',
@@ -283,7 +285,7 @@ export function WorkoutSummaryView({
                     aria-label={`Neutre ${ex.shortName}`}
                     aria-pressed={currentStatus === 'neutral'}
                     onClick={() => void onRateExercise(ex.id, 'neutral')}
-                    className="flex h-11 w-11 items-center justify-center rounded-xl border transition-colors"
+                    className="flex h-12 w-12 items-center justify-center rounded-xl border transition-colors"
                     style={{
                       backgroundColor: currentStatus === 'neutral' ? 'var(--surface-muted)' : 'var(--surface)',
                       borderColor: currentStatus === 'neutral' ? 'var(--border-strong)' : 'var(--border)',
@@ -298,7 +300,7 @@ export function WorkoutSummaryView({
                     aria-label={`Éviter ${ex.shortName}`}
                     aria-pressed={currentStatus === 'excluded'}
                     onClick={() => void onRateExercise(ex.id, currentStatus === 'excluded' ? 'neutral' : 'excluded')}
-                    className="flex h-11 w-11 items-center justify-center rounded-xl border transition-colors"
+                    className="flex h-12 w-12 items-center justify-center rounded-xl border transition-colors"
                     style={{
                       backgroundColor: currentStatus === 'excluded' ? 'var(--danger-soft)' : 'var(--surface)',
                       borderColor: currentStatus === 'excluded' ? 'var(--danger)' : 'var(--border)',

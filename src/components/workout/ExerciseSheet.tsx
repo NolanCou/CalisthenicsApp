@@ -104,7 +104,7 @@ export function ExerciseSheet({
   const isExcluded = preference?.status === 'excluded';
   const riskMeta = RISK_META[exercise.tendonRiskLevel];
   const demoSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
-    `${exercise.name} calisthenics technique form`,
+    exercise.videoSearchQuery ?? `${exercise.standardName ?? exercise.name} calisthenics technique tutorial`,
   )}`;
 
   return (
@@ -134,7 +134,29 @@ export function ExerciseSheet({
 
         {tab === 'guide' ? (
           <div className="space-y-4">
+            {exercise.standardName ? (
+              <p className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+                Nom standard : <span style={{ color: 'var(--ink-secondary)' }}>{exercise.standardName}</span>
+              </p>
+            ) : null}
+
             <ExerciseDiagram exercise={exercise} />
+
+            <a
+              id="exercise-sheet-guide-demo-link"
+              href={demoSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border px-4 text-xs font-bold"
+              style={{
+                backgroundColor: 'var(--surface-elevated)',
+                borderColor: 'var(--border)',
+                color: 'var(--ink)',
+              }}
+            >
+              <ExternalLink size={15} style={{ color: 'var(--skill)' }} />
+              Voir une démo vidéo (YouTube)
+            </a>
 
             <div className="flex flex-wrap gap-1.5">
               <Badge tone={riskMeta.tone}>

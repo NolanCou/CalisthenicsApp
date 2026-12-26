@@ -27,6 +27,13 @@ export const GEMINI_MODEL_CANDIDATES = [
   'gemini-flash-latest',
 ] as const;
 
+export const GEMINI_VISION_MODEL_CANDIDATES = [
+  'gemini-3.5-pro',
+  'gemini-3.5-flash',
+  'gemini-flash-latest',
+  'gemini-3.5-flash-lite',
+] as const;
+
 const VALID_EXERCISE_IDS = [
   'warmup-wrist-prep',
   'warmup-scap-cars-band',
@@ -36,9 +43,11 @@ const VALID_EXERCISE_IDS = [
   'warmup-straddle-pancake',
   'hs-floor-elevated-line',
   'hs-chest-to-wall-line',
+  'hs-back-to-wall',
   'hs-heel-toe-pulls',
   'hs-wall-shoulder-taps',
   'freestanding-handstand',
+  'hs-tuck-hold',
   'floor-frog-tuck-lean',
   'wall-toe-planche-lean',
   'tuck-planche-hold',
@@ -67,6 +76,10 @@ const VALID_EXERCISE_IDS = [
   'pause-top-pullup',
   'weighted-chinup',
   'weighted-pullup',
+  'archer-pullup',
+  'band-one-arm-pullup',
+  'active-dead-hang',
+  'bw-pullup-volume',
   'diamond-planche-lean-pushup',
   'archer-deficit-pushup',
   'straight-bar-dip',
@@ -131,7 +144,7 @@ export const AnalyzeVideoRequestSchema = z.object({
   athleteNotes: z.string().max(600).optional(),
   bodyweightKg: z.number().min(35).max(180).optional(),
   loadKg: z.number().min(0).max(200).optional(),
-  frames: z.array(VideoKeyframeInputSchema).min(1).max(16),
+  frames: z.array(VideoKeyframeInputSchema).min(1).max(24),
 });
 export type AnalyzeVideoRequest = z.infer<typeof AnalyzeVideoRequestSchema>;
 
@@ -227,6 +240,7 @@ interface GeminiCallPayload {
   systemInstruction: string;
   parts: Part[];
   temperature?: number;
+  models?: readonly string[];
 }
 
 export async function callGeminiWithFallback(
@@ -234,6 +248,7 @@ export async function callGeminiWithFallback(
   payload: GeminiCallPayload,
 ): Promise<{ text: string; model: string; viaVertex: boolean }> {
   const trimmedKey = apiKey.trim();
+  const candidates = payload.models ?? GEMINI_MODEL_CANDIDATES;
   const attemptModes: Array<{ viaVertex: boolean; client: GoogleGenAI }> = [
     { viaVertex: false, client: new GoogleGenAI({ apiKey: trimmedKey }) },
   ];
@@ -243,7 +258,7 @@ export async function callGeminiWithFallback(
 
   for (let modeIdx = 0; modeIdx < attemptModes.length; modeIdx += 1) {
     const mode = attemptModes[modeIdx];
-    for (const model of GEMINI_MODEL_CANDIDATES) {
+    for (const model of candidates) {
       try {
         const response = await mode.client.models.generateContent({
           model,
@@ -336,6 +351,86 @@ async function callStructuredGemini<T>(
   return schema.parse(retryParsed);
 }
 
+const CORE_CRITERION_RE =
+  /menton|barre|profondeur|épaule|coude|verrouill|dead.?hang|kip|élan|balanc|symétr|chicken|bras tendu|amplitude|rom/i;
+
+function buildExerciseJudgingRubric(exerciseId: string): string {
+  const id = exerciseId.toLowerCase();
+  const globalRules = [
+    'RÈGLE ANTI-FAUX-POSITIF (JUGE DE COMPÉTITION STRICT) :',
+    '- Tu es un juge officiel de compétition Streetlifting / Calisthenics, exigeant et objectif.',
+    '- Ne valide JAMAIS "clean" par politesse ou par défaut.',
+    '- Si un critère est ambigu, flou, hors cadre, masqué par la barre/un poteau ou non prouvé visuellement sur les images clés → passed: false.',
+    '- Cite OBLIGATOIREMENT le numéro d’image et le timestamp exact (ex. "Frame #11 à 3.2s") dans chaque observation.',
+  ];
+
+  if (id.includes('pullup') || id.includes('chinup')) {
+    globalRules.push(
+      'SPÉCIFIQUE TRACTION / CHIN-UP :',
+      '- Repère exactement la ligne horizontale du BORD SUPÉRIEUR de la barre.',
+      '- La pointe inférieure du menton (bas de la mâchoire — PAS le front, PAS le nez, PAS le cou tendu artificiellement vers l’arrière) doit être NETTEMENT et VISIBLEMENT AU-DESSUS du bord supérieur de la barre sur au moins une frame.',
+      '- Si le menton reste sous la barre, juste au ras/derrière la barre, ou est incertain → passed: false et verdict: "no_rep".',
+      '- Vérifie aussi le départ dead-hang coudes verrouillés 180° et l’absence totale de kipping / fouetté des jambes / flexion des genoux.',
+    );
+  } else if (id.includes('dip')) {
+    globalRules.push(
+      'SPÉCIFIQUE DIP :',
+      '- Verrouillage complet des coudes (180°) en haut ET en bas le creux de l’épaule doit descendre au niveau ou SOUS la pointe du coude (≤ 90°).',
+      '- Tout rebond élastique, kipping des jambes ou amplitude partielle → passed: false et verdict: "no_rep".',
+    );
+  } else if (id.includes('muscle-up') || id.startsWith('mu-')) {
+    globalRules.push(
+      'SPÉCIFIQUE MUSCLE-UP :',
+      '- Départ dead-hang immobile, zéro kipping ni remontée brutale des genoux vers la poitrine.',
+      '- Passage simultané et symétrique des deux coudes au-dessus de la barre (tout décalage / chicken wing → verdict: "no_rep") et verrouillage haut.',
+    );
+  } else if (id.includes('planche') || id.includes('lean')) {
+    globalRules.push(
+      'SPÉCIFIQUE PLANCHE / LEAN :',
+      '- Coudes verrouillés à 180° sur TOUTES les frames tenues (la moindre flexion visible → passed: false et verdict: "no_rep").',
+      '- Protraction scapulaire haute maintenue et hanches alignées à hauteur d’épaules.',
+    );
+  } else if (id.includes('handstand') || id.startsWith('hs-') || id.includes('hspu') || id.includes('pike-pushup')) {
+    globalRules.push(
+      'SPÉCIFIQUE HANDSTAND / HSPU :',
+      '- Ouverture complète des épaules (oreilles encadrées par les biceps), bassin neutre sans dos banane.',
+      '- Verrouillage complet des coudes (180°) et amplitude contrôlée jusqu’au contact doux de la tête (HSPU/Pike).',
+    );
+  }
+
+  return globalRules.join('\n');
+}
+
+export function enforceStrictVideoVerdict(
+  result: AiVideoAnalysisResult,
+): AiVideoAnalysisResult {
+  const failedItems = result.checklistFindings.filter((item) => !item.passed);
+  const failedCount = failedItems.length;
+
+  let verdict: AiVideoAnalysisResult['verdict'] = result.verdict;
+  if (failedCount >= 2) {
+    verdict = 'no_rep';
+  } else if (failedCount === 1) {
+    const failedText = `${failedItems[0].criterion} ${failedItems[0].observation}`;
+    if (CORE_CRITERION_RE.test(failedText)) {
+      verdict = 'no_rep';
+    } else if (verdict === 'clean') {
+      verdict = 'borderline';
+    }
+  }
+
+  const proposedActions =
+    verdict === 'clean'
+      ? result.proposedActions
+      : result.proposedActions.filter((action) => action.type !== 'add_strict_pr');
+
+  return {
+    ...result,
+    verdict,
+    proposedActions,
+  };
+}
+
 export async function analyzeExerciseVideo(
   apiKey: string,
   input: AnalyzeVideoRequest,
@@ -343,6 +438,7 @@ export async function analyzeExerciseVideo(
   const checklistText = input.cleanRepChecklist
     .map((item, idx) => `${idx + 1}. ${item}`)
     .join('\n');
+  const rubricText = buildExerciseJudgingRubric(input.exerciseId);
 
   const promptText = `Analyse cette séquence d'images clés extraite d'une vidéo d'entraînement.
 
@@ -350,10 +446,12 @@ Exercice sélectionné : ${input.exerciseName} (ID : ${input.exerciseId})
 Poids de corps : ${input.bodyweightKg ?? 67.5} kg | Charge additionnelle : ${input.loadKg ?? 0} kg
 Notes athlète : ${input.athleteNotes?.trim() || 'Aucune'}
 
+${rubricText}
+
 Critères Rep CLEAN à vérifier un par un :
 ${checklistText}
 
-Concentre-toi sur : verrouillage des coudes, protraction/ouverture des épaules, ligne du bassin, amplitude complète, absence de kipping/élan et signaux d'alerte tendineux. Si la rep est clairement propre et constitue une perf notable, tu peux proposer une action add_strict_pr (sinon proposedActions: []).
+Si ET SEULEMENT SI verdict === "clean" avec haute certitude visuelle sur une perf notable, tu peux proposer add_strict_pr (sinon proposedActions: []).
 
 ${VALID_ACTION_TYPES_SPEC}
 
@@ -363,7 +461,7 @@ Format JSON EXACT attendu :
   "verdict": "clean" | "no_rep" | "borderline",
   "confidence": 0.0 à 1.0,
   "checklistFindings": [
-    { "criterion": "string <=180", "passed": true/false, "observation": "string <=260" }
+    { "criterion": "string <=180", "passed": true/false, "observation": "Frame #k à X.Xs : constat précis <=260" }
   ],
   "technicalPoints": ["2 à 4 points concrets <=260 car. chacun"],
   "correctiveDrills": ["1 à 4 exercices correctifs courts <=220 car. chacun"],
@@ -374,7 +472,7 @@ Format JSON EXACT attendu :
   const parts: Part[] = [
     { text: promptText },
     ...input.frames.flatMap((frame, idx) => [
-      { text: `Frame ${idx + 1} à ${frame.timestampSec.toFixed(1)} s` },
+      { text: `Frame #${idx + 1} à ${frame.timestampSec.toFixed(1)} s` },
       {
         inlineData: {
           mimeType: frame.mimeType,
@@ -384,15 +482,17 @@ Format JSON EXACT attendu :
     ]),
   ];
 
-  return callStructuredGemini(
+  const rawResult = await callStructuredGemini(
     apiKey,
     {
       systemInstruction: BASE_COACH_SYSTEM_PROMPT,
       parts,
-      temperature: 0.15,
+      temperature: 0.05,
+      models: GEMINI_VISION_MODEL_CANDIDATES,
     },
     AiVideoAnalysisResultSchema,
   );
+  return enforceStrictVideoVerdict(rawResult);
 }
 
 export async function runCoachChat(
@@ -652,6 +752,7 @@ Renvoie EXCLUSIVEMENT du JSON valide correspondant à ce format EXACT :
       systemInstruction: BASE_COACH_SYSTEM_PROMPT,
       parts,
       temperature: 0.15,
+      models: GEMINI_VISION_MODEL_CANDIDATES,
     },
     AiFormComparisonResultSchema,
   );

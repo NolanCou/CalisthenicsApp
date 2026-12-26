@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Minus, Mountain, Plus } from 'lucide-react';
 import type {
   ClimbingDominantStyle,
@@ -26,14 +26,46 @@ const STYLE_OPTIONS: ClimbingDominantStyle[] = [
   'slab_technical',
 ];
 
+function getLocalTodayKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function ClimbingQuickLog({ logs, onLogClimbing }: ClimbingQuickLogProps) {
-  const [durationMin, setDurationMin] = useState(120);
-  const [intensityRpe, setIntensityRpe] = useState(7);
-  const [dominantStyle, setDominantStyle] = useState<ClimbingDominantStyle>('overhang_physical');
-  const [fingersState, setFingersState] = useState<TrafficLight>('green');
-  const [elbowsState, setElbowsState] = useState<TrafficLight>('green');
-  const [notes, setNotes] = useState('');
+  const todayKey = getLocalTodayKey();
+  const todayLog = useMemo(
+    () =>
+      logs.find((log) => {
+        const dt = new Date(log.loggedAt);
+        if (Number.isNaN(dt.getTime())) return log.loggedAt.slice(0, 10) === todayKey;
+        const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+        return key === todayKey;
+      }) ?? null,
+    [logs, todayKey],
+  );
+
+  const [durationMin, setDurationMin] = useState(todayLog?.durationMin ?? 120);
+  const [intensityRpe, setIntensityRpe] = useState(todayLog?.intensityRpe ?? 7);
+  const [dominantStyle, setDominantStyle] = useState<ClimbingDominantStyle>(
+    todayLog?.dominantStyle ?? 'overhang_physical',
+  );
+  const [fingersState, setFingersState] = useState<TrafficLight>(todayLog?.fingersState ?? 'green');
+  const [elbowsState, setElbowsState] = useState<TrafficLight>(todayLog?.elbowsState ?? 'green');
+  const [notes, setNotes] = useState(todayLog?.notes ?? '');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!todayLog) return;
+    setDurationMin(todayLog.durationMin);
+    setIntensityRpe(todayLog.intensityRpe);
+    setDominantStyle(todayLog.dominantStyle);
+    setFingersState(todayLog.fingersState);
+    setElbowsState(todayLog.elbowsState);
+    setNotes(todayLog.notes ?? '');
+  }, [todayLog]);
 
   const impactPreview = useMemo(() => {
     if (fingersState === 'red' || elbowsState === 'red') {
@@ -258,7 +290,11 @@ export function ClimbingQuickLog({ logs, onLogClimbing }: ClimbingQuickLogProps)
           onClick={() => void handleSubmit()}
         >
           <CheckCircle2 size={18} />
-          {saving ? 'Enregistrement...' : 'Enregistrer la séance de bloc'}
+          {saving
+            ? 'Enregistrement...'
+            : todayLog
+              ? 'Mettre à jour la séance bloc du jour'
+              : 'Enregistrer la séance de bloc'}
         </Button>
 
         {latest.length > 0 ? (
