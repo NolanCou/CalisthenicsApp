@@ -64,6 +64,8 @@ export function VideoAnalyzerPanel({
   >([]);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [clipDurationSec, setClipDurationSec] = useState<number | null>(null);
+  const [approxFps, setApproxFps] = useState<number | null>(null);
   const [savedClipId, setSavedClipId] = useState<string | null>(null);
   const [savedLocalNotice, setSavedLocalNotice] = useState(false);
   const [extracting, setExtracting] = useState(false);
@@ -106,20 +108,20 @@ export function VideoAnalyzerPanel({
     setUndone(false);
     setSavedClipId(null);
     setSavedLocalNotice(false);
+    setClipDurationSec(null);
+    setApproxFps(null);
     setFileName(file.name);
     setExtracting(true);
     try {
-      const extracted = await extractVideoKeyframes(file, {
-        targetFrames: 20,
-        maxWidth: 840,
-        jpegQuality: 0.78,
-      });
+      const extracted = await extractVideoKeyframes(file);
       if (extracted.frames.length === 0) {
         setError('Aucune image clé extraite depuis cette vidéo.');
         return;
       }
       setFrames(extracted.frames);
       setPreviewUrls(extracted.previewDataUrls);
+      setClipDurationSec(extracted.durationSec);
+      setApproxFps(extracted.framePlan.approxFps);
 
       if (selectedExercise) {
         const clipId = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -162,6 +164,8 @@ export function VideoAnalyzerPanel({
     }
 
     setAnalyzing(true);
+    const controller = new AbortController();
+    const timeoutTimer = window.setTimeout(() => controller.abort(), 95_000);
     try {
       const token = await getIdToken();
       if (!token) {
@@ -174,6 +178,7 @@ export function VideoAnalyzerPanel({
 
       const res = await fetch('/api/ai/analyze-video', {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
@@ -188,9 +193,25 @@ export function VideoAnalyzerPanel({
         }),
       });
 
-      const payload = (await res.json()) as { error?: string } & Record<string, unknown>;
+      const rawText = await res.text();
+      let payload: ({ error?: string } & Record<string, unknown>) | null = null;
+      try {
+        payload = rawText ? (JSON.parse(rawText) as { error?: string } & Record<string, unknown>) : null;
+      } catch {
+        payload = null;
+      }
       if (!res.ok) {
-        setError(payload.error || 'Analyse vidéo impossible pour le moment.');
+        if (res.status === 504) {
+          setError('L’analyse a pris trop de temps. Essaie un clip légèrement plus court ou relance.');
+        } else if (res.status === 413) {
+          setError('La vidéo contient trop de données. Coupe le clip autour de la répétition et réessaie.');
+        } else {
+          setError(payload?.error || 'Analyse vidéo impossible pour le moment. Réessaie dans quelques secondes.');
+        }
+        return;
+      }
+      if (!payload) {
+        setError('Réponse vide du service d’analyse. Réessaie.');
         return;
       }
 
@@ -248,9 +269,14 @@ export function VideoAnalyzerPanel({
           setSavedLocalNotice(true);
         }
       }
-    } catch {
-      setError('Erreur réseau lors de l’analyse vidéo.');
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setError('L’analyse vidéo a dépassé 95 secondes. Essaie un clip légèrement plus court ou relance.');
+      } else {
+        setError('Erreur réseau lors de l’analyse vidéo. Vérifie ta connexion et réessaie.');
+      }
     } finally {
+      window.clearTimeout(timeoutTimer);
       setAnalyzing(false);
     }
   }
@@ -386,7 +412,7 @@ export function VideoAnalyzerPanel({
                   {fileName ? `Clip chargé : ${fileName}` : 'Choisir une vidéo (.MOV / .MP4)'}
                 </span>
                 <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                  Jusqu’à 20 images clés haute netteté extraites localement
+                  Nombre d’images adapté automatiquement à la durée (10 à 36)
                 </span>
               </>
             )}
@@ -404,7 +430,9 @@ export function VideoAnalyzerPanel({
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--muted)' }}>
                   <Film size={14} />
-                  {previewUrls.length} images extraites
+                  {clipDurationSec !== null
+                    ? `Clip de ${clipDurationSec.toFixed(1)} s · ${previewUrls.length} images clés${approxFps ? ` (~${approxFps} img/s)` : ''}`
+                    : `${previewUrls.length} images extraites`}
                 </span>
                 {savedLocalNotice ? (
                   <Badge tone="ok">Sauvegardé sur cet appareil</Badge>

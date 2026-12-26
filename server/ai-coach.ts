@@ -22,16 +22,18 @@ import {
 export type KeyMode = 'ai_studio' | 'vertex_express';
 
 export const GEMINI_MODEL_CANDIDATES = [
-  'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-flash-latest',
 ] as const;
 
 export const GEMINI_VISION_MODEL_CANDIDATES = [
-  'gemini-3.5-pro',
   'gemini-3.5-flash',
-  'gemini-flash-latest',
+  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-flash-latest',
 ] as const;
 
 const VALID_EXERCISE_IDS = [
@@ -92,6 +94,15 @@ const VALID_EXERCISE_IDS = [
   'hollow-body-hold',
   'seated-straddle-leg-lifts',
   'hanging-toes-to-bar-lsit',
+  'abs-lsit-floor',
+  'abs-dragon-flag',
+  'abs-bar-lsit',
+  'abs-leg-raises',
+  'abs-side-plank-left',
+  'abs-side-plank-right',
+  'abs-front-plank',
+  'abs-russian-twists',
+  'abs-boat-hold',
   'prehab-finger-glide-extensors',
   'prehab-elbow-bicep-wall-iso',
   'prehab-wrist-eccentric-curl',
@@ -144,7 +155,7 @@ export const AnalyzeVideoRequestSchema = z.object({
   athleteNotes: z.string().max(600).optional(),
   bodyweightKg: z.number().min(35).max(180).optional(),
   loadKg: z.number().min(0).max(200).optional(),
-  frames: z.array(VideoKeyframeInputSchema).min(1).max(24),
+  frames: z.array(VideoKeyframeInputSchema).min(1).max(36),
 });
 export type AnalyzeVideoRequest = z.infer<typeof AnalyzeVideoRequestSchema>;
 
@@ -206,15 +217,17 @@ function getErrorDetails(error: unknown): { message: string; status?: number } {
   return { message: String(error) };
 }
 
-function shouldFallbackToVertex(error: unknown): boolean {
+function shouldFallbackAuthMode(error: unknown): boolean {
   const { message, status } = getErrorDetails(error);
   const normalized = message.toLowerCase();
   return (
     status === 401 ||
+    status === 403 ||
     normalized.includes('api keys are not supported') ||
     normalized.includes('access_token_type_unsupported') ||
     normalized.includes('401') ||
-    normalized.includes('unauthenticated')
+    normalized.includes('unauthenticated') ||
+    normalized.includes('permission_denied')
   );
 }
 
@@ -224,7 +237,10 @@ function shouldTryNextModel(error: unknown): boolean {
   return (
     status === 404 ||
     status === 429 ||
+    status === 500 ||
+    status === 502 ||
     status === 503 ||
+    status === 504 ||
     normalized.includes('404') ||
     normalized.includes('not found') ||
     normalized.includes('not_found') ||
@@ -232,8 +248,35 @@ function shouldTryNextModel(error: unknown): boolean {
     normalized.includes('no longer available') ||
     normalized.includes('resource_exhausted') ||
     normalized.includes('unavailable') ||
-    normalized.includes('overloaded')
+    normalized.includes('overloaded') ||
+    normalized.includes('fetch failed') ||
+    normalized.includes('timeout') ||
+    normalized.includes('timed out') ||
+    normalized.includes('aborted') ||
+    normalized.includes('deadline') ||
+    normalized.includes('econnreset') ||
+    normalized.includes('socket') ||
+    normalized.includes('internal') ||
+    normalized.includes('network')
   );
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`timeout after ${timeoutMs}ms (${label})`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 interface GeminiCallPayload {
@@ -241,6 +284,7 @@ interface GeminiCallPayload {
   parts: Part[];
   temperature?: number;
   models?: readonly string[];
+  timeoutMs?: number;
 }
 
 export async function callGeminiWithFallback(
@@ -249,26 +293,38 @@ export async function callGeminiWithFallback(
 ): Promise<{ text: string; model: string; viaVertex: boolean }> {
   const trimmedKey = apiKey.trim();
   const candidates = payload.models ?? GEMINI_MODEL_CANDIDATES;
+  const timeoutMs = payload.timeoutMs ?? 28_000;
+  const startVertex = detectKeyMode(trimmedKey) === 'vertex_express';
+
   const attemptModes: Array<{ viaVertex: boolean; client: GoogleGenAI }> = [
-    { viaVertex: false, client: new GoogleGenAI({ apiKey: trimmedKey }) },
+    {
+      viaVertex: startVertex,
+      client: new GoogleGenAI(
+        startVertex ? { vertexai: true, apiKey: trimmedKey } : { apiKey: trimmedKey },
+      ),
+    },
   ];
 
   let lastError: unknown;
-  let vertexQueued = false;
+  let alternateModeQueued = false;
 
   for (let modeIdx = 0; modeIdx < attemptModes.length; modeIdx += 1) {
     const mode = attemptModes[modeIdx];
     for (const model of candidates) {
       try {
-        const response = await mode.client.models.generateContent({
+        const response = await withTimeout(
+          mode.client.models.generateContent({
+            model,
+            contents: [{ role: 'user', parts: payload.parts }],
+            config: {
+              systemInstruction: payload.systemInstruction,
+              responseMimeType: 'application/json',
+              temperature: payload.temperature ?? 0.2,
+            },
+          }),
+          timeoutMs,
           model,
-          contents: [{ role: 'user', parts: payload.parts }],
-          config: {
-            systemInstruction: payload.systemInstruction,
-            responseMimeType: 'application/json',
-            temperature: payload.temperature ?? 0.2,
-          },
-        });
+        );
         const text = response.text?.trim();
         if (!text) {
           throw new Error('Réponse IA vide.');
@@ -276,11 +332,18 @@ export async function callGeminiWithFallback(
         return { text, model, viaVertex: mode.viaVertex };
       } catch (error: unknown) {
         lastError = error;
-        if (!mode.viaVertex && !vertexQueued && shouldFallbackToVertex(error)) {
-          vertexQueued = true;
+        const details = getErrorDetails(error);
+        console.warn(
+          `Gemini attempt failed (model=${model}, vertex=${mode.viaVertex}, status=${details.status ?? 'n/a'}): ${details.message.slice(0, 180)}`,
+        );
+        if (!alternateModeQueued && shouldFallbackAuthMode(error)) {
+          alternateModeQueued = true;
+          const nextVertex = !mode.viaVertex;
           attemptModes.push({
-            viaVertex: true,
-            client: new GoogleGenAI({ vertexai: true, apiKey: trimmedKey }),
+            viaVertex: nextVertex,
+            client: new GoogleGenAI(
+              nextVertex ? { vertexai: true, apiKey: trimmedKey } : { apiKey: trimmedKey },
+            ),
           });
           break;
         }
@@ -315,16 +378,101 @@ function extractJsonValue(rawText: string): unknown {
   }
 }
 
+function clipText(val: unknown, maxLen: number, fallback: string): string {
+  const text = typeof val === 'string' && val.trim().length > 0 ? val.trim() : fallback;
+  return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
+}
+
+export function normalizeVideoAnalysisCandidate(raw: unknown, fallbackExerciseId: string): unknown {
+  if (typeof raw !== 'object' || raw === null) {
+    return raw;
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawVerdict = typeof obj.verdict === 'string' ? obj.verdict.toLowerCase() : 'borderline';
+  const verdict =
+    rawVerdict === 'clean' || rawVerdict === 'no_rep' || rawVerdict === 'borderline'
+      ? rawVerdict
+      : 'borderline';
+  const rawConf = typeof obj.confidence === 'number' ? obj.confidence : 0.65;
+  const confidence = Math.max(0, Math.min(1, Number.isFinite(rawConf) ? rawConf : 0.65));
+
+  const rawFindings = Array.isArray(obj.checklistFindings) ? obj.checklistFindings : [];
+  const checklistFindings = rawFindings
+    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    .slice(0, 8)
+    .map((item) => ({
+      criterion: clipText(item.criterion, 180, 'Critère technique'),
+      passed: Boolean(item.passed),
+      observation: clipText(item.observation, 260, 'Observation non précisée sur les images.'),
+    }));
+  if (checklistFindings.length === 0) {
+    checklistFindings.push({
+      criterion: 'Exécution générale',
+      passed: verdict === 'clean',
+      observation: 'Vérification visuelle partielle sur la séquence extraite.',
+    });
+  }
+
+  const rawPoints = Array.isArray(obj.technicalPoints)
+    ? obj.technicalPoints
+        .map((p) => (typeof p === 'string' ? clipText(p, 260, '') : ''))
+        .filter(Boolean)
+        .slice(0, 4)
+    : [];
+  while (rawPoints.length < 2) {
+    rawPoints.push(
+      rawPoints.length === 0
+        ? 'Maintiens une trajectoire stricte et filmée de profil net pour faciliter le contrôle.'
+        : 'Contrôle la pause en fin d’amplitude pour valider la répétition sans ambiguïté.',
+    );
+  }
+
+  const rawDrills = Array.isArray(obj.correctiveDrills)
+    ? obj.correctiveDrills
+        .map((d) => (typeof d === 'string' ? clipText(d, 220, '') : ''))
+        .filter(Boolean)
+        .slice(0, 4)
+    : [];
+  if (rawDrills.length === 0) {
+    rawDrills.push('Travailler en tempo contrôlé avec une pause de 1 seconde en position clé.');
+  }
+
+  const rawActions = Array.isArray(obj.proposedActions) ? obj.proposedActions : [];
+  const proposedActions = rawActions
+    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    .slice(0, 4)
+    .map((act, idx) => ({
+      id: clipText(act.id, 80, `act-${idx + 1}`),
+      type: act.type,
+      label: clipText(act.label, 140, 'Ajustement proposé'),
+      diffSummary: clipText(act.diffSummary, 300, 'Ajustement technique proposé.'),
+      payload: typeof act.payload === 'object' && act.payload !== null ? act.payload : {},
+    }));
+
+  return {
+    exerciseId: clipText(obj.exerciseId, 120, fallbackExerciseId),
+    verdict,
+    confidence,
+    checklistFindings,
+    technicalPoints: rawPoints,
+    correctiveDrills: rawDrills,
+    summary: clipText(obj.summary, 500, 'Analyse terminée sur la séquence d’images clés.'),
+    proposedActions,
+  };
+}
+
 async function callStructuredGemini<T>(
   apiKey: string,
   payload: GeminiCallPayload,
   schema: z.ZodType<T>,
+  normalizer?: (raw: unknown) => unknown,
 ): Promise<T> {
   const firstCall = await callGeminiWithFallback(apiKey, payload);
   let firstErrorMsg = '';
   try {
     const parsed = extractJsonValue(firstCall.text);
-    const validated = schema.safeParse(parsed);
+    const normalized = normalizer ? normalizer(parsed) : parsed;
+    const validated = schema.safeParse(normalized);
     if (validated.success) {
       return validated.data;
     }
@@ -348,7 +496,8 @@ async function callStructuredGemini<T>(
     temperature: 0.1,
   });
   const retryParsed = extractJsonValue(retryCall.text);
-  return schema.parse(retryParsed);
+  const retryNormalized = normalizer ? normalizer(retryParsed) : retryParsed;
+  return schema.parse(retryNormalized);
 }
 
 const CORE_CRITERION_RE =
@@ -491,6 +640,7 @@ Format JSON EXACT attendu :
       models: GEMINI_VISION_MODEL_CANDIDATES,
     },
     AiVideoAnalysisResultSchema,
+    (raw) => normalizeVideoAnalysisCandidate(raw, input.exerciseId),
   );
   return enforceStrictVideoVerdict(rawResult);
 }

@@ -77,6 +77,7 @@ function rankCompatibleCandidates(
   prefMap: Map<string, ExercisePreference>,
   avoidSet: Set<TendonZone>,
   prioritizeLowTendonStress: boolean,
+  activeSet?: Set<string>,
 ): Exercise[] {
   const fallbackIndex = new Map<string, number>();
   fallbackOrder.forEach((id, idx) => fallbackIndex.set(id, idx));
@@ -86,6 +87,14 @@ function rankCompatibleCandidates(
     const bPinned = prefMap.get(b.id)?.status === 'pinned' ? 0 : 1;
     if (aPinned !== bPinned) {
       return aPinned - bPinned;
+    }
+
+    if (activeSet && activeSet.size > 0) {
+      const aActive = activeSet.has(a.id) ? 0 : 1;
+      const bActive = activeSet.has(b.id) ? 0 : 1;
+      if (aActive !== bActive) {
+        return aActive - bActive;
+      }
     }
 
     if (prioritizeLowTendonStress && avoidSet.size > 0) {
@@ -131,6 +140,7 @@ export function getAlternativeExercises(
   catalog: Exercise[],
   equipmentProfile: EquipmentProfile,
   preferences: ExercisePreference[],
+  activeExerciseIds?: string[],
 ): Exercise[] {
   const target = catalog.find((exercise) => exercise.id === exerciseId);
   if (!target) {
@@ -140,6 +150,8 @@ export function getAlternativeExercises(
   const prefMap = buildPreferenceMap(preferences);
   const fallbackOrder = collectFallbackIdsForProfile(target, equipmentProfile);
   const fallbackSet = new Set(fallbackOrder);
+  const activeSet =
+    activeExerciseIds && activeExerciseIds.length > 0 ? new Set(activeExerciseIds) : undefined;
 
   const compatible = catalog.filter(
     (candidate) =>
@@ -152,7 +164,15 @@ export function getAlternativeExercises(
         candidate.movementPattern === target.movementPattern),
   );
 
-  return rankCompatibleCandidates(target, compatible, fallbackOrder, prefMap, new Set(), false);
+  return rankCompatibleCandidates(
+    target,
+    compatible,
+    fallbackOrder,
+    prefMap,
+    new Set(),
+    false,
+    activeSet,
+  );
 }
 
 function findBestFallback(
@@ -163,6 +183,7 @@ function findBestFallback(
   prefMap: Map<string, ExercisePreference>,
   avoidSet: Set<TendonZone>,
   prioritizeLowTendonStress: boolean,
+  activeSet?: Set<string>,
 ): Exercise | undefined {
   const fallbackOrder = collectFallbackIdsForProfile(target, equipmentProfile);
   const fallbackSet = new Set(fallbackOrder);
@@ -193,6 +214,7 @@ function findBestFallback(
     prefMap,
     avoidSet,
     prioritizeLowTendonStress,
+    activeSet,
   );
   return ranked[0];
 }
@@ -204,6 +226,7 @@ export function resolveExerciseForEquipment(
   preferences: ExercisePreference[],
   sessionSwaps?: Record<string, string>,
   avoidTendons?: TendonZone[],
+  activeExerciseIds?: string[],
 ): ResolvedExerciseResult {
   const byId = new Map(catalog.map((exercise) => [exercise.id, exercise]));
   const original = byId.get(exerciseId) ?? catalog[0];
@@ -213,6 +236,8 @@ export function resolveExerciseForEquipment(
 
   const prefMap = buildPreferenceMap(preferences);
   const avoidSet = new Set<TendonZone>(avoidTendons ?? []);
+  const activeSet =
+    activeExerciseIds && activeExerciseIds.length > 0 ? new Set(activeExerciseIds) : undefined;
 
   let current = original;
   let substitutedReason: string | undefined;
@@ -252,6 +277,7 @@ export function resolveExerciseForEquipment(
       prefMap,
       avoidSet,
       avoidSet.size > 0,
+      activeSet,
     );
     if (replacement) {
       return {
@@ -273,14 +299,18 @@ export function resolveExerciseForEquipment(
       prefMap,
       avoidSet,
       avoidSet.size > 0,
+      activeSet,
     );
     if (fallback) {
+      const outsidePool = activeSet && !activeSet.has(fallback.id);
       const equipReason =
         equipmentProfile.presetType === 'vacation_none'
           ? 'Mode vacances sans matériel — variante au sol.'
           : equipmentProfile.presetType === 'vacation_bar_only'
             ? 'Mode vacances barre seule — variante compatible.'
-            : 'Adapté au matériel disponible.';
+            : outsidePool
+              ? 'Adapté au matériel disponible (hors pool actif).'
+              : 'Adapté au matériel disponible.';
       return {
         exercise: fallback,
         substituted: fallback.id !== original.id,
@@ -334,6 +364,7 @@ export function resolveExerciseForEquipment(
         prefMap,
         avoidSet,
         true,
+        activeSet,
       );
       const chosen = ranked[0];
       return {

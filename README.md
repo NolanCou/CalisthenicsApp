@@ -13,13 +13,15 @@ Application Web Progressive (PWA) mobile-first conçue pour piloter ton entraîn
 
 ## Points forts
 
-- **100 % modulable, zéro blocage** : change la séance du jour en 1 tap et laisse la semaine se rééquilibrer automatiquement (respect 48–72 h entre les gros Push et protection du tirage après bloc dévers). Ajoute ou retire des exercices/séries à la volée, ou active le mode **Express 35 min**.
+- **Gestionnaire de séances & Pool actif (Focus)** : 10 séances types fidèles à ta routine (avec vrais **circuits visuels** et tours répétés), modifiables librement tout en conservant l'adaptation automatique. Seuls **32 exercices** sont actifs par défaut pour te concentrer et progresser dessus ; les 38 autres restent en réserve, activables en 1 tap.
+- **Compléments Abdos & Lancement libre** : ajoute un complément **Au feeling** (L-Sit, Dragon Flag, L-Sit barre/parallèles) ou **Circuit 30s / 10s** (7 stations dans ton ordre exact + chrono plein écran) en fin de séance ou après l'escalade. Lance librement n'importe quelle catégorie (Abdos, Front Lever, Équilibre au sol, Exploration/Test…).
+- **100 % modulable, zéro blocage** : **glisse-dépose (drag & drop)** les jours de la semaine pour réorganiser ton planning, change la séance du jour en 1 tap, active le mode **Express 35 min** ou adapte tout au matériel de vacances.
 - **Autorégulation tendineuse** : check-in pré-séance en 10 s (*Full Send / Standard / Protection*), feux tendineux sur 4 semaines (alerte dès 3 séances jaune/rouge consécutives), mini-log escalade 15 s et gestion du deload.
 - **Double progression 2,5 kg** : validation stricte `Rep Clean` + `RPE ≤ 8,5`, paliers tempo/pause automatiques en cas de plateau, gammes d'échauffement et calculateur visuel de disques.
-- **Statistiques & jalons fun** : heures cumulées (Street + Escalade), taux de propreté, tonnage lesté, temps isométrique, série active, top exercices, équivalents ludiques (voitures soulevées, tours Eiffel grimpées…) et badges à débloquer.
+- **Statistiques & jalons fun** : heures cumulées (Street + Escalade), taux de propreté, tonnage lesté, temps isométrique, série active, top exercices, équivalents ludiques et badges à débloquer.
 - **Mur des records séparé de la progression** : un onglet **Records** dédié aux seuls meilleurs PR stricts, et un onglet **Progrès** regroupant objectifs, courbes temporelles et historique complet des anciens records.
-- **Suivi de la forme & juge vidéo strict** : archive tes clips `.MOV` / `.MP4` localement sur ton appareil, compare 2 tentatives côte à côte au ralenti (`0.25×` / `0.5×` / `1×`), suis ton score de forme et lance une vérification stricte (jusqu'à 20 images clés haute netteté, garde-fou anti-faux-positif).
-- **Mobile-first & hors-ligne** : cibles tactiles ≥ 48 px (mains magnésiées), thème sombre sportif + mode clair plein soleil, schémas SVG dédiés (y compris échauffements & préhab), chronos repos et isométrique.
+- **Suivi de la forme & juge vidéo strict adaptatif** : archive tes clips `.MOV` / `.MP4` localement, compare 2 tentatives côte à côte au ralenti et lance une vérification stricte dont le nombre d'images clés (**10 à 36 frames**) s'adapte automatiquement à la durée de chaque vidéo (démarrage direct rapide & anti-timeout).
+- **Mobile-first & hors-ligne** : cibles tactiles ≥ 48 px, thèmes **Sombre sportif** et **Clair plein soleil** affinés, schémas SVG dédiés (échauffements, préhab & abdos), chronos repos, isométrique et intervalle `30s / 10s`.
 
 ## Structure épurée du dépôt
 
@@ -28,11 +30,11 @@ CalisthenicsApp/
 ├── config/                 # Configurations Vite, Vitest, Playwright, ESLint et TS serveur
 ├── docs/                   # Guide utilisateur, déploiement et architecture détaillée
 ├── public/                 # Manifest PWA, Service Worker et icônes iOS
-├── server/                 # Backend sécurisé (auth, coffre clé IA, analyse & comparaison vidéo)
+├── server/                 # Backend sécurisé (auth, coffre clé IA, config séances, analyse vidéo)
 ├── src/
-│   ├── domain/             # Moteur métier 100 % pur (schémas Zod, planning, stats, progression…)
-│   ├── data/               # Catalogue (61 exercices standardisés) et profils matériel (dont Mode Vacances)
-│   ├── lib/                # Synchronisation, audio/Wake Lock, extraction vidéo, coffre vidéo local
+│   ├── domain/             # Moteur métier 100 % pur (schémas Zod, templates, circuits, stats…)
+│   ├── data/               # Catalogue (70 exercices standardisés) et profils matériel (dont Mode Vacances)
+│   ├── lib/                # Synchronisation, audio/Wake Lock, extraction vidéo adaptative, coffre vidéo local
 │   ├── components/         # Composants UI modulaires (workout, planning, analytics, coach, ui)
 │   └── pages/              # Les 4 onglets (Entraînement, Setup, Progrès, Coach IA)
 ├── tests/                  # Tests unitaires (Vitest) et E2E iPhone 15 Pro (Playwright)

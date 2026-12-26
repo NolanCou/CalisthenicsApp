@@ -11,6 +11,7 @@ import {
   ChevronUp,
   Clock,
   Dumbbell,
+  Layers,
   Luggage,
   Minus,
   Moon,
@@ -20,6 +21,7 @@ import {
   Search,
   SlidersHorizontal,
   Sun,
+  Timer,
   TrendingUp,
   Zap,
 } from 'lucide-react';
@@ -29,10 +31,12 @@ import {
   generateWorkoutSession,
   getProgrammingPhase,
   getSessionTitle,
+  resolveTemplateForSessionType,
   type ScheduleReplanChange,
   type TrainableSessionType,
 } from '../domain/index.js';
 import type {
+  AbsFinisherMode,
   Exercise,
   PlannedExerciseBlock,
   SessionFeedback,
@@ -53,6 +57,10 @@ import { CheckInCard } from '../components/workout/CheckInCard.tsx';
 import { LiveSetRow } from '../components/workout/LiveSetRow.tsx';
 import { RestTimerBar } from '../components/workout/RestTimerBar.tsx';
 import { IsometricTimerModal } from '../components/workout/IsometricTimerModal.tsx';
+import {
+  CircuitIntervalModal,
+  type CircuitStationItem,
+} from '../components/workout/CircuitIntervalModal.tsx';
 import { ExerciseSheet, type ExerciseSheetTab } from '../components/workout/ExerciseSheet.tsx';
 import { WorkoutSummaryView } from '../components/workout/WorkoutSummaryView.tsx';
 
@@ -60,8 +68,11 @@ type WorkoutPhase = 'lobby' | 'active' | 'summary' | 'completed';
 type AddExerciseFilter = 'all' | 'push' | 'pull' | 'skill' | 'core_prehab';
 
 interface WorkoutPageProps {
+  preselectedTemplateId?: string | null;
+  onConsumePreselectedTemplate?: () => void;
   onNavigateVideoAnalysis: (exerciseId: string) => void;
   onNavigateSetup: () => void;
+  onNavigateWorkoutManager?: () => void;
   onNavigateProgress: () => void;
 }
 
@@ -136,8 +147,11 @@ function getTodayDayIndex(): number {
 }
 
 export function WorkoutPage({
+  preselectedTemplateId,
+  onConsumePreselectedTemplate,
   onNavigateVideoAnalysis,
   onNavigateSetup,
+  onNavigateWorkoutManager,
   onNavigateProgress,
 }: WorkoutPageProps) {
   const {
@@ -145,6 +159,8 @@ export function WorkoutPage({
     equipmentProfiles,
     activeEquipmentProfile,
     catalog,
+    activeExerciseIds,
+    workoutTemplates,
     preferences,
     climbingLogs,
     tendonCheckins,
@@ -165,11 +181,14 @@ export function WorkoutPage({
 
   const [phase, setPhase] = useState<WorkoutPhase>('lobby');
   const [selectedSessionType, setSelectedSessionType] = useState<TrainableSessionType | null>(null);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+  const [absFinisherMode, setAbsFinisherMode] = useState<AbsFinisherMode>('none');
   const [draftSession, setDraftSession] = useState<WorkoutSession | null>(todaySession);
   const [expressMode, setExpressMode] = useState(false);
   const preExpressRef = useRef<WorkoutSession | null>(null);
 
   const [activeExerciseIndex, setActiveExerciseIndex] = useState(0);
+  const [circuitRoundIdx, setCircuitRoundIdx] = useState(0);
   const [showWarmupsMap, setShowWarmupsMap] = useState<Record<string, boolean>>({});
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const timerStartRef = useRef<number | null>(null);
@@ -179,6 +198,8 @@ export function WorkoutPage({
   const [showAddSheet, setShowAddSheet] = useState(false);
   const [addSearch, setAddSearch] = useState('');
   const [addFilter, setAddFilter] = useState<AddExerciseFilter>('all');
+  const [poolOnlyInAdd, setPoolOnlyInAdd] = useState(true);
+  const [showCircuitModal, setShowCircuitModal] = useState(false);
 
   const [sheetState, setSheetState] = useState<{
     exercise: Exercise;
@@ -205,23 +226,79 @@ export function WorkoutPage({
   const [saving, setSaving] = useState(false);
 
   const catalogMap = useMemo(() => new Map(catalog.map((ex) => [ex.id, ex])), [catalog]);
+  const activePoolSet = useMemo(() => new Set(activeExerciseIds), [activeExerciseIds]);
   const prefMap = useMemo(() => new Map(preferences.map((p) => [p.exerciseId, p])), [preferences]);
   const latestClimbingLog = useMemo(() => {
     if (climbingLogs.length === 0) return null;
     return climbingLogs.slice().sort((a, b) => b.loggedAt.localeCompare(a.loggedAt))[0];
   }, [climbingLogs]);
 
+  // Accept cross-tab template launch requests (e.g. from Setup Manager or post-climbing abs CTA).
+  useEffect(() => {
+    if (!preselectedTemplateId) return;
+    const tpl = workoutTemplates.find((t) => t.id === preselectedTemplateId);
+    if (tpl) {
+      setSelectedTemplateId(tpl.id);
+      setSelectedSessionType(tpl.baseSessionType);
+      setAbsFinisherMode('none');
+      setExpressMode(false);
+      setReplanChanges(null);
+      setElapsedSeconds(0);
+      timerStartRef.current = null;
+      setPhase('lobby');
+    }
+    onConsumePreselectedTemplate?.();
+  }, [preselectedTemplateId, workoutTemplates, onConsumePreselectedTemplate]);
+
+  const selectedTemplate = useMemo(
+    () => (selectedTemplateId ? workoutTemplates.find((t) => t.id === selectedTemplateId) : undefined),
+    [selectedTemplateId, workoutTemplates],
+  );
+
+  // Free category & custom templates shown in lobby picker strip.
+  const freeCategoryTemplates = useMemo(
+    () =>
+      workoutTemplates.filter(
+        (t) =>
+          t.category === 'abs' ||
+          t.category === 'skill' ||
+          t.category === 'explore' ||
+          t.category === 'custom' ||
+          t.id === 'tpl-weighted-topset',
+      ),
+    [workoutTemplates],
+  );
+
   // Synchronize draft session while in lobby (avoid wiping live sets while training!).
   useEffect(() => {
     if (phase === 'active' || phase === 'summary') return;
 
     const targetType: TrainableSessionType | null =
-      selectedSessionType ?? todaySession?.sessionType ?? null;
+      selectedTemplate?.baseSessionType ?? selectedSessionType ?? todaySession?.sessionType ?? null;
 
     let base: WorkoutSession | null = null;
-    if (selectedSessionType === null && todaySession) {
+    if (selectedTemplate) {
+      base = generateWorkoutSession({
+        id: `session-${new Date().toISOString().slice(0, 10)}-${selectedTemplate.id}`,
+        ownerId: profile.ownerId,
+        scheduledDate: new Date().toISOString().slice(0, 10),
+        sessionType: selectedTemplate.baseSessionType,
+        profile,
+        equipmentProfile: activeEquipmentProfile,
+        catalog,
+        preferences,
+        pastSessions: workoutSessions,
+        recentCheckins: tendonCheckins,
+        recentClimbingLogs: climbingLogs,
+        activeCheckin,
+        template: selectedTemplate,
+        activeExerciseIds,
+        absFinisherMode: selectedTemplate.category === 'abs' ? 'none' : absFinisherMode,
+      });
+    } else if (selectedSessionType === null && absFinisherMode === 'none' && todaySession) {
       base = todaySession;
     } else if (targetType) {
+      const resolvedTpl = resolveTemplateForSessionType(targetType, workoutTemplates);
       base = generateWorkoutSession({
         id: `session-${new Date().toISOString().slice(0, 10)}-${targetType}`,
         ownerId: profile.ownerId,
@@ -235,6 +312,9 @@ export function WorkoutPage({
         recentCheckins: tendonCheckins,
         recentClimbingLogs: climbingLogs,
         activeCheckin,
+        template: resolvedTpl,
+        activeExerciseIds,
+        absFinisherMode: absFinisherMode,
       });
     }
 
@@ -248,14 +328,19 @@ export function WorkoutPage({
       setDurationMin(base?.durationMin ?? (base?.sessionType === 'bonus_6' ? 50 : 75));
     }
     setActiveExerciseIndex(0);
+    setCircuitRoundIdx(0);
   }, [
     phase,
+    selectedTemplate,
     selectedSessionType,
     todaySession,
     expressMode,
+    absFinisherMode,
     profile,
     activeEquipmentProfile,
     catalog,
+    activeExerciseIds,
+    workoutTemplates,
     preferences,
     workoutSessions,
     tendonCheckins,
@@ -282,10 +367,12 @@ export function WorkoutPage({
     activeEquipmentProfile.presetType === 'vacation_none';
 
   const activeSessionType: TrainableSessionType | null =
-    selectedSessionType ?? todaySession?.sessionType ?? null;
+    selectedTemplate?.baseSessionType ?? selectedSessionType ?? todaySession?.sessionType ?? null;
 
   const isOverridingPlanned =
-    activeSessionType !== null && activeSessionType !== todayPlannedType;
+    !selectedTemplate?.category?.match(/abs|skill|explore|custom/) &&
+    activeSessionType !== null &&
+    activeSessionType !== todayPlannedType;
 
   const readinessMeta = activeCheckin
     ? READINESS_LABELS[activeCheckin.computedMode]
@@ -317,15 +404,17 @@ export function WorkoutPage({
   const filteredCatalogToAdd = useMemo(() => {
     const q = addSearch.trim().toLowerCase();
     return catalog.filter((ex) => {
+      if (poolOnlyInAdd && !activePoolSet.has(ex.id)) return false;
       if (!matchesAddFilter(ex, addFilter)) return false;
       if (!q) return true;
       return (
         ex.name.toLowerCase().includes(q) ||
         ex.shortName.toLowerCase().includes(q) ||
+        (ex.standardName?.toLowerCase().includes(q) ?? false) ||
         ex.primaryMuscles.some((m) => m.toLowerCase().includes(q))
       );
     });
-  }, [catalog, addSearch, addFilter]);
+  }, [catalog, poolOnlyInAdd, activePoolSet, addSearch, addFilter]);
 
   function handleStartWorkout(startAtIndex = 0) {
     if (!draftSession) {
@@ -699,36 +788,113 @@ export function WorkoutPage({
             </div>
 
             {/* Session picker row */}
-            <div>
-              <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                Choisir une autre séance
-              </p>
-              <div className="grid grid-cols-4 gap-1.5">
-                {SESSION_CHOICES.map((choice) => {
-                  const isSelected = activeSessionType === choice.type;
-                  return (
-                    <button
-                      key={choice.type}
-                      id={`workout-session-choice-${choice.type}`}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => {
-                        setReplanChanges(null);
-                        setExpressMode(false);
-                        setSelectedSessionType(choice.type);
-                      }}
-                      className="min-h-[48px] rounded-xl border px-1.5 text-[11px] font-bold transition-colors"
-                      style={{
-                        backgroundColor: isSelected ? 'var(--accent)' : 'var(--surface-muted)',
-                        borderColor: isSelected ? 'var(--accent)' : 'var(--border)',
-                        color: isSelected ? 'var(--accent-ink)' : 'var(--ink-secondary)',
-                      }}
-                    >
-                      {choice.short}
-                    </button>
-                  );
-                })}
+            <div className="space-y-3">
+              <div>
+                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                  Séances du planning
+                </p>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {SESSION_CHOICES.map((choice) => {
+                    const isSelected = !selectedTemplate && activeSessionType === choice.type;
+                    return (
+                      <button
+                        key={choice.type}
+                        id={`workout-session-choice-${choice.type}`}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          setReplanChanges(null);
+                          setExpressMode(false);
+                          setSelectedTemplateId(null);
+                          setSelectedSessionType(choice.type);
+                        }}
+                        className="min-h-[48px] rounded-xl border px-1.5 text-[11px] font-bold transition-colors"
+                        style={{
+                          backgroundColor: isSelected ? 'var(--accent)' : 'var(--surface-muted)',
+                          borderColor: isSelected ? 'var(--accent)' : 'var(--border)',
+                          color: isSelected ? 'var(--accent-ink)' : 'var(--ink-secondary)',
+                        }}
+                      >
+                        {choice.short}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
+
+              {freeCategoryTemplates.length > 0 ? (
+                <div>
+                  <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                    Toutes les séances &amp; libre
+                  </p>
+                  <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                    {freeCategoryTemplates.map((tpl) => {
+                      const isSelected = selectedTemplateId === tpl.id;
+                      return (
+                        <button
+                          key={tpl.id}
+                          id={`workout-template-choice-${tpl.id}`}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => {
+                            setReplanChanges(null);
+                            setExpressMode(false);
+                            setSelectedTemplateId(tpl.id);
+                            setSelectedSessionType(tpl.baseSessionType);
+                            if (tpl.category === 'abs') {
+                              setAbsFinisherMode('none');
+                            }
+                          }}
+                          className="min-h-[48px] shrink-0 rounded-xl border px-3 text-[11px] font-bold whitespace-nowrap transition-colors"
+                          style={{
+                            backgroundColor: isSelected ? 'var(--skill)' : 'var(--surface-muted)',
+                            borderColor: isSelected ? 'var(--skill)' : 'var(--border)',
+                            color: isSelected ? '#090b0e' : 'var(--ink-secondary)',
+                          }}
+                        >
+                          {tpl.shortName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {selectedTemplate?.category !== 'abs' ? (
+                <div>
+                  <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                    Complément abdos en fin de séance
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { v: 'none', label: 'Aucun' },
+                        { v: 'feeling', label: 'Feeling' },
+                        { v: 'circuit_30_10', label: 'Circuit 30/10' },
+                      ] as const
+                    ).map((opt) => {
+                      const isSelected = absFinisherMode === opt.v;
+                      return (
+                        <button
+                          key={opt.v}
+                          id={`workout-abs-finisher-${opt.v}`}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => setAbsFinisherMode(opt.v)}
+                          className="min-h-[48px] rounded-xl border px-2 text-[11px] font-bold transition-colors"
+                          style={{
+                            backgroundColor: isSelected ? 'var(--ok-soft)' : 'var(--surface-muted)',
+                            borderColor: isSelected ? 'var(--ok)' : 'var(--border)',
+                            color: isSelected ? 'var(--ok)' : 'var(--ink-secondary)',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             {/* Dynamic auto-replan prompt if overriding planned session */}
@@ -776,18 +942,35 @@ export function WorkoutPage({
                   : 'Lancer l’entraînement'}
             </Button>
 
-            <Button
-              id="workout-open-setup-btn"
-              variant="ghost"
-              fullWidth
-              onClick={onNavigateSetup}
-            >
-              <SlidersHorizontal size={15} />
-              Modifier mon Setup / Planning
-            </Button>
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                id="workout-open-setup-btn"
+                variant="ghost"
+                className="px-2 text-xs"
+                onClick={onNavigateSetup}
+              >
+                <SlidersHorizontal size={14} />
+                Planning / Setup
+              </Button>
+              <Button
+                id="workout-open-manager-btn"
+                variant="ghost"
+                className="px-2 text-xs"
+                onClick={() => {
+                  if (onNavigateWorkoutManager) {
+                    onNavigateWorkoutManager();
+                  } else {
+                    window.dispatchEvent(new CustomEvent('apex:open-workout-manager'));
+                  }
+                }}
+              >
+                <Layers size={14} />
+                Gérer &amp; focus ({activeExerciseIds.length})
+              </Button>
+            </div>
           </Card>
 
-          {/* Compact preview list of exercises (no cluttered set rows!) */}
+          {/* Compact preview list of exercises with visual Circuit Grouping */}
           {draftSession ? (
             <Card id="workout-preview-list" className="surface-card">
               <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -798,66 +981,159 @@ export function WorkoutPage({
                   Touche un exo pour le guide
                 </span>
               </div>
-              <div className="space-y-1.5">
-                {draftSession.exercises.map((block, idx) => {
-                  const ex = catalogMap.get(block.exerciseId);
-                  if (!ex) return null;
-                  const working = block.sets.filter((s) => !s.isWarmup);
-                  const sampleTarget = working[0];
-                  const doneInBlock = working.filter((s) => Boolean(s.completedAt)).length;
-                  const targetLabel = sampleTarget
-                    ? `${working.length}×${sampleTarget.targetRepsOrSec}${
-                        ex.metricType === 'isometric_sec' ? ' s' : ''
-                      }${
-                        ex.metricType === 'weighted_reps' && sampleTarget.targetLoadKg > 0
-                          ? ` (+${formatWeightKg(sampleTarget.targetLoadKg)})`
-                          : ''
-                      }`
-                    : `${block.sets.length} séries`;
+              <div className="space-y-2">
+                {(() => {
+                  type PreviewGroup =
+                    | { kind: 'single'; block: PlannedExerciseBlock; idx: number }
+                    | {
+                        kind: 'circuit';
+                        groupId: string;
+                        label: string;
+                        rounds: number;
+                        mode: 'rounds' | 'interval_30_10';
+                        workSec?: number;
+                        restSec?: number;
+                        items: Array<{ block: PlannedExerciseBlock; idx: number }>;
+                      };
 
-                  return (
-                    <button
-                      key={`${block.exerciseId}-${idx}`}
-                      id={`preview-exercise-${block.exerciseId}`}
-                      type="button"
-                      onClick={() => setSheetState({ exercise: ex, tab: 'guide' })}
-                      className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-left transition-colors"
-                      style={{
-                        backgroundColor: 'var(--surface-elevated)',
-                        borderColor: 'var(--border)',
-                      }}
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span
-                          className="font-mono-num flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-extrabold"
-                          style={{
-                            backgroundColor:
-                              doneInBlock >= working.length && working.length > 0
-                                ? 'var(--ok-soft)'
-                                : 'var(--surface)',
-                            color:
-                              doneInBlock >= working.length && working.length > 0
-                                ? 'var(--ok)'
-                                : 'var(--accent)',
-                          }}
-                        >
-                          {doneInBlock >= working.length && working.length > 0 ? <Check size={14} /> : idx + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-bold" style={{ color: 'var(--ink)' }}>
-                            {ex.shortName}
-                          </p>
-                          <p className="text-[10px] font-medium" style={{ color: 'var(--muted)' }}>
-                            {SECTION_LABELS[block.section].title}
-                          </p>
+                  const groups: PreviewGroup[] = [];
+                  draftSession.exercises.forEach((block, idx) => {
+                    if (block.circuitGroupId) {
+                      const prev = groups[groups.length - 1];
+                      if (prev && prev.kind === 'circuit' && prev.groupId === block.circuitGroupId) {
+                        prev.items.push({ block, idx });
+                      } else {
+                        groups.push({
+                          kind: 'circuit',
+                          groupId: block.circuitGroupId,
+                          label: block.circuitLabel ?? 'Circuit',
+                          rounds: block.circuitRounds ?? 3,
+                          mode: block.circuitMode ?? 'rounds',
+                          workSec: block.circuitWorkSec,
+                          restSec: block.circuitRestSec,
+                          items: [{ block, idx }],
+                        });
+                      }
+                    } else {
+                      groups.push({ kind: 'single', block, idx });
+                    }
+                  });
+
+                  const renderRow = (
+                    block: PlannedExerciseBlock,
+                    idx: number,
+                    stationLetter?: string,
+                  ) => {
+                    const ex = catalogMap.get(block.exerciseId);
+                    if (!ex) return null;
+                    const working = block.sets.filter((s) => !s.isWarmup);
+                    const sampleTarget = working[0];
+                    const doneInBlock = working.filter((s) => Boolean(s.completedAt)).length;
+                    const targetLabel =
+                      block.circuitMode === 'interval_30_10'
+                        ? `${block.circuitWorkSec ?? 30}s / ${block.circuitRestSec ?? 10}s`
+                        : sampleTarget
+                          ? `${working.length}×${sampleTarget.targetRepsOrSec}${
+                              ex.metricType === 'isometric_sec' ? ' s' : ''
+                            }${
+                              ex.metricType === 'weighted_reps' && sampleTarget.targetLoadKg > 0
+                                ? ` (+${formatWeightKg(sampleTarget.targetLoadKg)})`
+                                : ''
+                            }`
+                          : `${block.sets.length} séries`;
+
+                    return (
+                      <button
+                        key={`${block.exerciseId}-${idx}`}
+                        id={`preview-exercise-${block.exerciseId}`}
+                        type="button"
+                        onClick={() => setSheetState({ exercise: ex, tab: 'guide' })}
+                        className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-left transition-colors"
+                        style={{
+                          backgroundColor: stationLetter ? 'var(--surface)' : 'var(--surface-elevated)',
+                          borderColor: 'var(--border)',
+                        }}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className="font-mono-num flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-extrabold"
+                            style={{
+                              backgroundColor:
+                                doneInBlock >= working.length && working.length > 0
+                                  ? 'var(--ok-soft)'
+                                  : stationLetter
+                                    ? 'var(--skill-soft)'
+                                    : 'var(--surface)',
+                              color:
+                                doneInBlock >= working.length && working.length > 0
+                                  ? 'var(--ok)'
+                                  : stationLetter
+                                    ? 'var(--skill)'
+                                    : 'var(--accent)',
+                            }}
+                          >
+                            {doneInBlock >= working.length && working.length > 0 ? (
+                              <Check size={14} />
+                            ) : (
+                              stationLetter ?? idx + 1
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold" style={{ color: 'var(--ink)' }}>
+                              {ex.shortName}
+                            </p>
+                            <p className="text-[10px] font-medium" style={{ color: 'var(--muted)' }}>
+                              {SECTION_LABELS[block.section].title}
+                            </p>
+                          </div>
                         </div>
+                        <span className="font-mono-num shrink-0 text-[11px] font-bold" style={{ color: 'var(--skill)' }}>
+                          {targetLabel}
+                        </span>
+                      </button>
+                    );
+                  };
+
+                  return groups.map((group, gIdx) => {
+                    if (group.kind === 'single') {
+                      return renderRow(group.block, group.idx);
+                    }
+                    const circuitHeader =
+                      group.mode === 'interval_30_10'
+                        ? `CIRCUIT ${group.workSec ?? 30}s/${group.restSec ?? 10}s · ${group.rounds} TOURS`
+                        : `CIRCUIT · ${group.rounds} TOURS${group.restSec ? ` · ${group.restSec}s` : ''}`;
+                    return (
+                      <div
+                        key={`circuit-${group.groupId}-${gIdx}`}
+                        id={`preview-circuit-${group.groupId}`}
+                        className="space-y-1.5 rounded-2xl border-2 border-dashed p-2.5"
+                        style={{
+                          backgroundColor: 'var(--skill-soft)',
+                          borderColor: 'var(--skill)',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span
+                            className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider"
+                            style={{ color: 'var(--skill)' }}
+                          >
+                            <Layers size={12} />
+                            {group.label}
+                          </span>
+                          <span
+                            className="font-mono-num text-[10px] font-extrabold"
+                            style={{ color: 'var(--ink-secondary)' }}
+                          >
+                            {circuitHeader}
+                          </span>
+                        </div>
+                        {group.items.map((item, sIdx) =>
+                          renderRow(item.block, item.idx, String.fromCharCode(65 + sIdx)),
+                        )}
                       </div>
-                      <span className="font-mono-num shrink-0 text-[11px] font-bold" style={{ color: 'var(--skill)' }}>
-                        {targetLabel}
-                      </span>
-                    </button>
-                  );
-                })}
+                    );
+                  });
+                })()}
               </div>
             </Card>
           ) : null}
@@ -1010,9 +1286,107 @@ export function WorkoutPage({
               workingSets.length > 0 && workingSets.every((s) => Boolean(s.completedAt));
             const isLastExercise = activeExerciseIndex >= draftSession.exercises.length - 1;
 
+            const circuitStations = activeBlock.circuitGroupId
+              ? draftSession.exercises
+                  .map((blk, idx) => ({ blk, idx }))
+                  .filter((item) => item.blk.circuitGroupId === activeBlock.circuitGroupId)
+              : [];
+            const currentStationPos = circuitStations.findIndex((item) => item.idx === activeExerciseIndex);
+            const circuitRounds = activeBlock.circuitRounds ?? 3;
+            const isInterval3010 = activeBlock.circuitMode === 'interval_30_10';
+
             return (
               <div className="space-y-3">
                 <Card id="workout-active-exercise-card" className="surface-card space-y-3">
+                  {circuitStations.length > 1 ? (
+                    <div
+                      id="workout-circuit-strip"
+                      className="space-y-2 rounded-2xl border p-2.5"
+                      style={{
+                        backgroundColor: 'var(--skill-soft)',
+                        borderColor: 'var(--skill)',
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--skill)' }}>
+                          <Layers size={13} />
+                          {activeBlock.circuitLabel ?? 'Circuit'}
+                        </span>
+                        <Badge tone="accent">
+                          Tour {Math.min(circuitRoundIdx + 1, circuitRounds)} / {circuitRounds}
+                        </Badge>
+                      </div>
+
+                      <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                        {circuitStations.map((st, sPos) => {
+                          const stEx = catalogMap.get(st.blk.exerciseId);
+                          const isHere = st.idx === activeExerciseIndex;
+                          return (
+                            <button
+                              key={`${st.blk.exerciseId}-${st.idx}`}
+                              type="button"
+                              onClick={() => setActiveExerciseIndex(st.idx)}
+                              className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold"
+                              style={{
+                                backgroundColor: isHere ? 'var(--skill)' : 'var(--surface)',
+                                borderColor: isHere ? 'var(--skill)' : 'var(--border)',
+                                color: isHere ? '#090b0e' : 'var(--ink-secondary)',
+                              }}
+                            >
+                              <span className="font-mono-num">{String.fromCharCode(65 + sPos)}</span>
+                              <span className="max-w-[78px] truncate">{stEx?.shortName ?? 'Exo'}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className={isInterval3010 ? 'grid grid-cols-2 gap-2' : ''}>
+                        {isInterval3010 ? (
+                          <Button
+                            id="workout-launch-circuit-timer-btn"
+                            variant="primary"
+                            className="px-2 text-xs"
+                            onClick={() => {
+                              unlockAudio();
+                              setShowCircuitModal(true);
+                            }}
+                          >
+                            <Timer size={14} />
+                            Chrono {activeBlock.circuitWorkSec ?? 30}s / {activeBlock.circuitRestSec ?? 10}s
+                          </Button>
+                        ) : null}
+                        <Button
+                          id="workout-next-station-btn"
+                          variant="secondary"
+                          fullWidth={!isInterval3010}
+                          className="px-2 text-xs"
+                          onClick={() => {
+                            const nextPos = currentStationPos + 1;
+                            if (nextPos < circuitStations.length) {
+                              setActiveExerciseIndex(circuitStations[nextPos].idx);
+                            } else if (circuitRoundIdx + 1 < circuitRounds) {
+                              setCircuitRoundIdx((r) => r + 1);
+                              setActiveExerciseIndex(circuitStations[0].idx);
+                            } else {
+                              const afterIdx = circuitStations[circuitStations.length - 1].idx + 1;
+                              if (afterIdx < draftSession.exercises.length) {
+                                setActiveExerciseIndex(afterIdx);
+                              } else {
+                                handleGoToSummary();
+                              }
+                            }
+                          }}
+                        >
+                          {currentStationPos + 1 < circuitStations.length
+                            ? `Station ${String.fromCharCode(65 + currentStationPos + 1)} →`
+                            : circuitRoundIdx + 1 < circuitRounds
+                              ? `Tour ${circuitRoundIdx + 2} (Station A) →`
+                              : 'Fin du circuit →'}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Badge tone={activeBlock.section === 'main' ? 'accent' : activeBlock.section === 'handstand_fresh' ? 'skill' : 'neutral'}>
                       {SECTION_LABELS[activeBlock.section].title}
@@ -1274,6 +1648,51 @@ export function WorkoutPage({
               </p>
             </div>
             <div className="space-y-2">
+              {selectedTemplate?.category !== 'abs' ? (
+                <div
+                  className="rounded-2xl border p-3 text-left"
+                  style={{
+                    backgroundColor: 'var(--surface-muted)',
+                    borderColor: 'var(--border)',
+                  }}
+                >
+                  <p className="mb-2 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--ok)' }}>
+                    Enchaîner un complément abdos
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      id="completed-abs-circuit-btn"
+                      variant="secondary"
+                      className="px-2 text-xs"
+                      onClick={() => {
+                        setSelectedTemplateId('tpl-abs-circuit');
+                        setSelectedSessionType('bonus_6');
+                        setAbsFinisherMode('none');
+                        setElapsedSeconds(0);
+                        timerStartRef.current = null;
+                        setPhase('lobby');
+                      }}
+                    >
+                      Circuit 30s / 10s
+                    </Button>
+                    <Button
+                      id="completed-abs-feeling-btn"
+                      variant="secondary"
+                      className="px-2 text-xs"
+                      onClick={() => {
+                        setSelectedTemplateId('tpl-abs-feeling');
+                        setSelectedSessionType('bonus_6');
+                        setAbsFinisherMode('none');
+                        setElapsedSeconds(0);
+                        timerStartRef.current = null;
+                        setPhase('lobby');
+                      }}
+                    >
+                      Abdos au feeling
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
               <Button variant="primary" size="lg" fullWidth onClick={onNavigateProgress}>
                 <TrendingUp size={18} />
                 Voir mes Progrès &amp; Stats
@@ -1315,6 +1734,65 @@ export function WorkoutPage({
           updateSet(isoModal.blockIndex, isoModal.setId, { actualRepsOrSec: seconds });
         }}
       />
+
+      {/* Full-screen 30s/10s Circuit Interval Timer */}
+      {(() => {
+        const currentGroupId = activeBlock?.circuitGroupId;
+        const intervalStations: CircuitStationItem[] =
+          draftSession && currentGroupId && activeBlock?.circuitMode === 'interval_30_10'
+            ? draftSession.exercises
+                .map((blk, idx) => ({ blk, idx }))
+                .filter((item) => item.blk.circuitGroupId === currentGroupId)
+                .flatMap((item) => {
+                  const ex = catalogMap.get(item.blk.exerciseId);
+                  if (!ex) return [];
+                  return [
+                    {
+                      blockIndex: item.idx,
+                      exercise: ex,
+                      targetRepsOrSec: item.blk.sets[0]?.targetRepsOrSec ?? 30,
+                      cue: item.blk.progressionCue,
+                    },
+                  ];
+                })
+            : [];
+
+        return (
+          <CircuitIntervalModal
+            open={showCircuitModal && intervalStations.length > 0}
+            circuitLabel={activeBlock?.circuitLabel ?? 'Circuit Abdos 30s/10s'}
+            stations={intervalStations}
+            rounds={activeBlock?.circuitRounds ?? 2}
+            workSec={activeBlock?.circuitWorkSec ?? 30}
+            restSec={activeBlock?.circuitRestSec ?? 10}
+            onClose={() => setShowCircuitModal(false)}
+            onCompleteCircuit={(completedIndices) => {
+              const idxSet = new Set(completedIndices);
+              const nowIso = new Date().toISOString();
+              setDraftSession((prev) => {
+                if (!prev) return prev;
+                return {
+                  ...prev,
+                  exercises: prev.exercises.map((blk, idx) =>
+                    !idxSet.has(idx)
+                      ? blk
+                      : {
+                          ...blk,
+                          sets: blk.sets.map((s) => ({
+                            ...s,
+                            completedAt: s.completedAt ?? nowIso,
+                            actualRepsOrSec: s.actualRepsOrSec ?? s.targetRepsOrSec,
+                            isClean: true,
+                          })),
+                        },
+                  ),
+                  updatedAt: nowIso,
+                };
+              });
+            }}
+          />
+        );
+      })()}
 
       {/* Interactive Exercise Guide & Options Sheet */}
       <ExerciseSheet
@@ -1394,9 +1872,44 @@ export function WorkoutPage({
         open={showAddSheet}
         onClose={() => setShowAddSheet(false)}
         title="Ajouter un exercice"
-        subtitle={`Piocher librement dans les ${catalog.length} exercices du catalogue.`}
+        subtitle={
+          poolOnlyInAdd
+            ? `Pool actif focus (${activeExerciseIds.length} exercices) — bascule sur Tout pour explorer.`
+            : `Tout le catalogue (${catalog.length} exercices).`
+        }
       >
         <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              id="add-exercise-scope-pool"
+              type="button"
+              aria-pressed={poolOnlyInAdd}
+              onClick={() => setPoolOnlyInAdd(true)}
+              className="min-h-[44px] rounded-xl border px-2 text-xs font-bold"
+              style={{
+                backgroundColor: poolOnlyInAdd ? 'var(--accent)' : 'var(--surface-muted)',
+                borderColor: poolOnlyInAdd ? 'var(--accent)' : 'var(--border)',
+                color: poolOnlyInAdd ? 'var(--accent-ink)' : 'var(--ink-secondary)',
+              }}
+            >
+              Pool actif ({activeExerciseIds.length})
+            </button>
+            <button
+              id="add-exercise-scope-all"
+              type="button"
+              aria-pressed={!poolOnlyInAdd}
+              onClick={() => setPoolOnlyInAdd(false)}
+              className="min-h-[44px] rounded-xl border px-2 text-xs font-bold"
+              style={{
+                backgroundColor: !poolOnlyInAdd ? 'var(--skill)' : 'var(--surface-muted)',
+                borderColor: !poolOnlyInAdd ? 'var(--skill)' : 'var(--border)',
+                color: !poolOnlyInAdd ? '#090b0e' : 'var(--ink-secondary)',
+              }}
+            >
+              Tout le catalogue ({catalog.length})
+            </button>
+          </div>
+
           <div className="relative">
             <Search
               size={16}

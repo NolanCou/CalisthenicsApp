@@ -3,7 +3,7 @@ import { Dumbbell, SlidersHorizontal, Sparkles, TrendingUp } from 'lucide-react'
 import { TrainingProvider, useTraining } from './lib/training-store.tsx';
 import { AuthBanner, Toast } from './components/ui/Primitives.tsx';
 import { WorkoutPage } from './pages/WorkoutPage.tsx';
-import { SetupPage } from './pages/SetupPage.tsx';
+import { SetupPage, type SetupSubTab } from './pages/SetupPage.tsx';
 import { ProgressPage, type ProgressSubTab } from './pages/ProgressPage.tsx';
 import { CoachPage, type CoachSubTab } from './pages/CoachPage.tsx';
 
@@ -34,15 +34,17 @@ function AppShell() {
   } = useTraining();
 
   const [activeTab, setActiveTab] = useState<AppTab>('workout');
+  const [setupSubTab, setSetupSubTab] = useState<SetupSubTab>('planning');
   const [progressSubTab, setProgressSubTab] = useState<ProgressSubTab>('stats');
   const [coachSubTab, setCoachSubTab] = useState<CoachSubTab>('chat');
   const [videoExerciseId, setVideoExerciseId] = useState<string | null>(null);
+  const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#0B0D10' : '#F3F5F8');
+      metaTheme.setAttribute('content', theme === 'dark' ? '#090B0E' : '#F2F5F9');
     }
   }, [theme]);
 
@@ -55,14 +57,36 @@ function AppShell() {
       setProgressSubTab('form');
       setActiveTab('progress');
     };
+    const onOpenWorkoutManager = () => {
+      setSetupSubTab('templates');
+      setActiveTab('setup');
+    };
+    const onLaunchTemplate = (ev: Event) => {
+      const custom = ev as CustomEvent<{ templateId?: string }>;
+      if (custom.detail?.templateId) {
+        setPendingTemplateId(custom.detail.templateId);
+        setActiveTab('workout');
+      }
+    };
     window.addEventListener('apex:open-form-lab', onOpenFormLab);
-    return () => window.removeEventListener('apex:open-form-lab', onOpenFormLab);
+    window.addEventListener('apex:open-workout-manager', onOpenWorkoutManager);
+    window.addEventListener('apex:launch-template', onLaunchTemplate);
+    return () => {
+      window.removeEventListener('apex:open-form-lab', onOpenFormLab);
+      window.removeEventListener('apex:open-workout-manager', onOpenWorkoutManager);
+      window.removeEventListener('apex:launch-template', onLaunchTemplate);
+    };
   }, []);
 
   function handleNavigateVideoAnalysis(exerciseId: string) {
     setVideoExerciseId(exerciseId);
     setCoachSubTab('video');
     setActiveTab('coach');
+  }
+
+  function handleLaunchTemplate(templateId: string) {
+    setPendingTemplateId(templateId);
+    setActiveTab('workout');
   }
 
   return (
@@ -87,8 +111,17 @@ function AppShell() {
         <main className="safe-bottom-content">
           {activeTab === 'workout' ? (
             <WorkoutPage
+              preselectedTemplateId={pendingTemplateId}
+              onConsumePreselectedTemplate={() => setPendingTemplateId(null)}
               onNavigateVideoAnalysis={handleNavigateVideoAnalysis}
-              onNavigateSetup={() => setActiveTab('setup')}
+              onNavigateSetup={() => {
+                setSetupSubTab('planning');
+                setActiveTab('setup');
+              }}
+              onNavigateWorkoutManager={() => {
+                setSetupSubTab('templates');
+                setActiveTab('setup');
+              }}
               onNavigateProgress={() => {
                 setProgressSubTab('stats');
                 setActiveTab('progress');
@@ -97,7 +130,12 @@ function AppShell() {
           ) : null}
 
           {activeTab === 'setup' ? (
-            <SetupPage onLaunchWorkout={() => setActiveTab('workout')} />
+            <SetupPage
+              initialSubTab={setupSubTab}
+              onSubTabChange={setSetupSubTab}
+              onLaunchWorkout={() => setActiveTab('workout')}
+              onLaunchTemplate={handleLaunchTemplate}
+            />
           ) : null}
 
           {activeTab === 'progress' ? (
@@ -120,7 +158,7 @@ function AppShell() {
         <nav
           id="bottom-tab-nav"
           aria-label="Navigation principale"
-          className="safe-pb-nav fixed right-0 bottom-0 left-0 z-30 mx-auto w-full max-w-lg border-t px-2 pt-1.5 backdrop-blur-md"
+          className="safe-pb-nav fixed right-0 bottom-0 left-0 z-30 mx-auto w-full max-w-lg border-t px-2 pt-1.5 backdrop-blur-xl"
           style={{
             backgroundColor: 'var(--nav-bg)',
             borderColor: 'var(--border)',
@@ -136,13 +174,19 @@ function AppShell() {
                   type="button"
                   onClick={() => setActiveTab(id)}
                   aria-current={active ? 'page' : undefined}
-                  className="flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-2xl transition-colors"
+                  className="relative flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-2xl transition-all duration-200"
                   style={{
                     backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
                     color: active ? 'var(--accent)' : 'var(--muted)',
                   }}
                 >
-                  <Icon size={20} strokeWidth={active ? 2.5 : 2} />
+                  {active ? (
+                    <span
+                      className="absolute top-1 h-1 w-6 rounded-full"
+                      style={{ backgroundColor: 'var(--accent)' }}
+                    />
+                  ) : null}
+                  <Icon size={20} strokeWidth={active ? 2.6 : 1.9} />
                   <span className="text-[11px] font-bold leading-none">{label}</span>
                 </button>
               );

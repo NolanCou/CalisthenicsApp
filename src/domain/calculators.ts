@@ -183,3 +183,44 @@ export function estimateStrict1RM(
     percentOfBodyweight,
   };
 }
+
+export interface AdaptiveVideoFramePlan {
+  targetFrames: number;
+  maxEdgePx: number;
+  jpegQuality: number;
+  approxFps: number;
+}
+
+export function computeAdaptiveVideoFramePlan(durationSec: number): AdaptiveVideoFramePlan {
+  const d = Math.max(0.5, Number.isFinite(durationSec) ? durationSec : 8);
+
+  let targetFrames: number;
+  if (d <= 5) {
+    targetFrames = Math.min(14, Math.max(10, Math.round(d * 2.4)));
+  } else if (d <= 15) {
+    targetFrames = Math.min(24, Math.max(14, Math.round(12 + (d - 5) * 1.2)));
+  } else {
+    targetFrames = Math.min(36, Math.max(24, Math.round(24 + (d - 15) * 0.6)));
+  }
+
+  let maxEdgePx: number;
+  let jpegQuality: number;
+  if (targetFrames <= 16) {
+    maxEdgePx = 800;
+    jpegQuality = 0.76;
+  } else if (targetFrames <= 24) {
+    maxEdgePx = 720;
+    jpegQuality = 0.72;
+  } else {
+    maxEdgePx = 640;
+    jpegQuality = 0.68;
+  }
+
+  return {
+    targetFrames,
+    maxEdgePx,
+    jpegQuality,
+    approxFps: Number((targetFrames / d).toFixed(2)),
+  };
+}
+

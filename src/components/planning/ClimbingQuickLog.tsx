@@ -297,6 +297,48 @@ export function ClimbingQuickLog({ logs, onLogClimbing }: ClimbingQuickLogProps)
               : 'Enregistrer la séance de bloc'}
         </Button>
 
+        <div
+          className="rounded-2xl border p-3"
+          style={{
+            backgroundColor: 'var(--surface-muted)',
+            borderColor: 'var(--border)',
+          }}
+        >
+          <p className="mb-2 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--ok)' }}>
+            Enchaîner un complément abdos
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              id="climb-launch-abs-circuit-btn"
+              variant="secondary"
+              className="px-2 text-xs"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('apex:launch-template', {
+                    detail: { templateId: 'tpl-abs-circuit' },
+                  }),
+                )
+              }
+            >
+              Circuit 30s / 10s
+            </Button>
+            <Button
+              id="climb-launch-abs-feeling-btn"
+              variant="secondary"
+              className="px-2 text-xs"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('apex:launch-template', {
+                    detail: { templateId: 'tpl-abs-feeling' },
+                  }),
+                )
+              }
+            >
+              Abdos au feeling
+            </Button>
+          </div>
+        </div>
+
         {latest.length > 0 ? (
           <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border)' }}>
             <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>

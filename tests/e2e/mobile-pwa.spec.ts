@@ -103,16 +103,28 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
       expect(box?.height ?? 0).toBeGreaterThanOrEqual(48);
     }
 
-    // Tab 2: Setup (Semaine, Forme & Bloc, Bloc & Matos)
+    // Tab 2: Setup (Semaine, Séances, Forme, Matos)
     await page.locator('#nav-tab-setup').click();
     await expect(page.locator('h1')).toHaveText(/Setup/i);
     await expect(page.locator('#setup-today-banner')).toBeVisible();
     await expect(page.locator('#week-planner-card')).toBeVisible();
+    await expect(page.locator('#week-day-drag-0')).toBeVisible();
+    await page.locator('#setup-subtab-templates').click();
+    await expect(page.locator('#workout-manager-panel')).toBeVisible();
+    await page.locator('#manager-tab-pool').click();
+    await expect(page.locator('#manager-pool-search')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
     await page.locator('#setup-subtab-readiness').click();
     await expect(page.locator('#checkin-card')).toBeVisible();
     await page.locator('#setup-subtab-gear').click();
     await expect(page.locator('body')).toContainText(/Vacances/i);
     expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
+
+    // Free session picker: Abs 30/10 circuit card visible in Lobby
+    await page.locator('#nav-tab-workout').click();
+    await page.locator('#workout-template-choice-tpl-abs-circuit').click();
+    await expect(page.locator('#preview-circuit-circuit-abs-30-10')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
 
     // Tab 3: Progrès (Stats, Records, Progrès, Forme, Outils)
@@ -151,5 +163,7 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     expect((await request.post('/api/ai/analyze-video', { data: { exerciseId: 'weighted-dip' } })).status()).toBe(401);
     expect((await request.post('/api/ai/compare-form', { data: { exerciseId: 'weighted-dip' } })).status()).toBe(401);
     expect((await request.post('/api/account/apply-migrations')).status()).toBe(401);
+    expect((await request.get('/api/account/training-config')).status()).toBe(401);
+    expect((await request.put('/api/account/training-config', { data: {} })).status()).toBe(401);
   });
 });

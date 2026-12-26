@@ -195,7 +195,7 @@ function Label({
   x: number;
   y: number;
   text: string;
-  tone?: 'accent' | 'skill' | 'ok' | 'warn' | 'muted';
+  tone?: 'accent' | 'skill' | 'ok' | 'warn' | 'danger' | 'muted';
   anchor?: 'start' | 'middle' | 'end';
   size?: number;
 }) {
@@ -208,7 +208,9 @@ function Label({
           ? 'var(--ok)'
           : tone === 'warn'
             ? 'var(--warn)'
-            : 'var(--muted)';
+            : tone === 'danger'
+              ? 'var(--danger)'
+              : 'var(--muted)';
   return (
     <text x={x} y={y} textAnchor={anchor} fill={color} fontSize={size} fontWeight={800}>
       {text}
@@ -867,6 +869,275 @@ function buildSpecificDiagram(id: string): DiagramMeta | null {
           <Label x={270} y={160} text={id === 'pause-bottom-dip' ? 'Pause 1 s en bas' : 'Profondeur validée'} tone="ok" />
           <Joint cx={240} cy={72} tone="skill" r={4} />
           <Joint cx={274} cy={78} tone="ok" r={4.8} />
+        </>
+      ),
+    };
+  }
+
+  // ── 9 Abs & Core Complements ──
+  if (id === 'abs-lsit-floor') {
+    return {
+      title: 'L-Sit (sol / parallettes)',
+      alignmentCue: '1. Dépression scapulaire, coudes verrouillés 180°',
+      cleanCue: '2. Jambes tendues à l’horizontale, bassin décollé',
+      svg: (
+        <>
+          <StepDivider />
+          <StepBadge x={90} text="1. TUCK PRÉPA" />
+          <Floor x1={16} x2={164} y={142} />
+          <Parallettes x={74} y={142} width={36} height={14} />
+          <Limb x1={90} y1={128} x2={90} y2={82} />
+          <Limb x1={90} y1={82} x2={86} y2={114} thick />
+          <Head cx={92} cy={66} r={7} />
+          <Limb x1={86} y1={114} x2={114} y2={106} />
+          <Limb x1={114} y1={106} x2={108} y2={122} />
+          <Joint cx={90} cy={82} tone="skill" />
+          <Joint cx={90} cy={128} tone="accent" r={3.5} />
+          <Label x={90} y={160} text="Pousse le sol" tone="muted" />
+
+          <StepBadge x={270} text="2. L-SIT 90°" accent />
+          <Floor x1={196} x2={344} y={142} />
+          <Parallettes x={238} y={142} width={36} height={14} />
+          <Limb x1={254} y1={128} x2={254} y2={82} />
+          <Limb x1={254} y1={82} x2={248} y2={114} thick />
+          <Head cx={256} cy={66} r={7} />
+          <Limb x1={248} y1={114} x2={318} y2={114} thick />
+          <line x1={248} y1={114} x2={326} y2={114} stroke="var(--ok)" strokeWidth={1.3} strokeDasharray="3 3" />
+          <Label x={300} y={102} text="90° tendu ✓" tone="ok" size={8.5} />
+          <Label x={232} y={96} text="180°" tone="skill" size={8} />
+          <Joint cx={254} cy={82} tone="skill" />
+          <Joint cx={248} cy={114} tone="ok" r={4.5} />
+          <Label x={270} y={160} text="Bassin décollé" tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'abs-bar-lsit') {
+    return {
+      title: 'L-Sit sur barre (haute / parallèles)',
+      alignmentCue: '1. Suspension stable, épaules actives sans balancer',
+      cleanCue: '2. Jambes tendues à 90° ou plus haut, zéro kip',
+      svg: (
+        <>
+          <StepDivider />
+          <StepBadge x={90} text="1. DEAD HANG ACTIF" />
+          <PullupBar x1={40} x2={140} y={26} />
+          <Limb x1={90} y1={26} x2={90} y2={58} />
+          <Limb x1={90} y1={58} x2={90} y2={98} thick />
+          <Limb x1={90} y1={98} x2={90} y2={144} />
+          <Head cx={90} cy={46} r={7} />
+          <Joint cx={90} cy={58} tone="skill" />
+          <Label x={90} y={160} text="Corps calme" tone="muted" />
+
+          <StepBadge x={270} text="2. COMPRESSION 90°" accent />
+          <PullupBar x1={210} x2={310} y={26} />
+          <Limb x1={250} y1={26} x2={250} y2={58} />
+          <Limb x1={250} y1={58} x2={248} y2={98} thick />
+          <Head cx={252} cy={46} r={7} />
+          <Limb x1={248} y1={98} x2={318} y2={98} thick />
+          <line x1={248} y1={98} x2={324} y2={98} stroke="var(--ok)" strokeWidth={1.3} strokeDasharray="3 3" />
+          <Label x={294} y={84} text="90° strict ✓" tone="ok" size={8.5} />
+          <Joint cx={250} cy={58} tone="skill" />
+          <Joint cx={248} cy={98} tone="ok" r={4.5} />
+          <Label x={270} y={160} text="Genoux tendus" tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'abs-dragon-flag') {
+    return {
+      title: 'Dragon Flag (strict / négatives)',
+      alignmentCue: '1. Appui sur omoplates uniquement (jamais la nuque)',
+      cleanCue: '2. Ligne épaules–hanches–pieds rigide en descente lente',
+      svg: (
+        <>
+          <StepDivider />
+          <StepBadge x={90} text="1. HAUT CHANDELLE" />
+          <Floor x1={16} x2={164} y={142} />
+          <circle cx={42} cy={136} r={5} fill="var(--muted)" />
+          <Limb x1={42} y1={136} x2={72} y2={134} />
+          <Limb x1={72} y1={134} x2={98} y2={54} thick />
+          <Limb x1={98} y1={54} x2={106} y2={28} />
+          <Head cx={60} cy={136} r={6.5} />
+          <Joint cx={72} cy={134} tone="skill" />
+          <Label x={118} y={92} text="Fessiers serrés" tone="muted" size={8} />
+
+          <StepBadge x={270} text="2. DESCENTE RIGIDE" accent />
+          <Floor x1={196} x2={344} y={142} />
+          <circle cx={218} cy={136} r={5} fill="var(--muted)" />
+          <Limb x1={218} y1={136} x2={244} y2={134} />
+          <Limb x1={244} y1={134} x2={326} y2={98} thick />
+          <line x1={244} y1={134} x2={334} y2={94} stroke="var(--ok)" strokeWidth={1.3} strokeDasharray="3 3" />
+          <Head cx={232} cy={136} r={6.5} />
+          <path d="M312 68 L312 92 M307 86 L312 92 L317 86" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={294} y={62} text="2–4 s lent ✓" tone="ok" size={8.5} />
+          <Joint cx={244} cy={134} tone="skill" />
+          <Joint cx={286} cy={116} tone="ok" r={4.5} />
+          <Label x={270} y={160} text="Zéro cassure hanche" tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'abs-leg-raises') {
+    return {
+      title: 'Montées de jambes strictes',
+      alignmentCue: '1. Lombaires plaquées au sol sans cambrer en bas',
+      cleanCue: '2. Jambes tendues montées à 90° sans élan',
+      svg: (
+        <>
+          <StepDivider />
+          <StepBadge x={90} text="1. BAS CONTRÔLÉ" />
+          <Floor x1={16} x2={164} y={140} />
+          <Head cx={36} cy={130} r={7} />
+          <Limb x1={44} y1={132} x2={92} y2={134} thick />
+          <Limb x1={92} y1={134} x2={148} y2={122} thick />
+          <Joint cx={92} cy={134} tone="accent" r={4} />
+          <Label x={90} y={114} text="Dos plaqué au sol" tone="muted" size={8} />
+
+          <StepBadge x={270} text="2. MONTÉE 90°" accent />
+          <Floor x1={196} x2={344} y={140} />
+          <Head cx={218} cy={130} r={7} />
+          <Limb x1={226} y1={132} x2={276} y2={134} thick />
+          <Limb x1={276} y1={134} x2={276} y2={58} thick />
+          <path d="M312 110 A38 38 0 0 0 286 68" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" />
+          <Label x={312} y={76} text="90° ✓" tone="ok" size={8.5} />
+          <Joint cx={276} cy={134} tone="ok" r={4.5} />
+          <Label x={270} y={160} text="Descente freinée" tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'abs-side-plank-left' || id === 'abs-side-plank-right') {
+    const isLeft = id === 'abs-side-plank-left';
+    return {
+      title: isLeft ? 'Planche latérale — Côté gauche (abdos)' : 'Planche latérale — Côté droit (abdos)',
+      alignmentCue: '1. Coude pile sous l’épaule · buste face à l’horizon',
+      cleanCue: '2. Hanche haute en ligne droite (≠ planche calisthenics)',
+      svg: (
+        <>
+          <StepDivider />
+          <StepBadge x={90} text={isLeft ? '1. APPUI GAUCHE' : '1. APPUI DROIT'} />
+          <Floor x1={16} x2={164} y={140} />
+          <Limb x1={48} y1={136} x2={68} y2={136} />
+          <Limb x1={50} y1={136} x2={52} y2={98} />
+          <Head cx={44} cy={88} r={7} />
+          <Limb x1={52} y1={98} x2={138} y2={134} thick />
+          <Joint cx={52} cy={98} tone="skill" />
+          <Label x={96} y={160} text="Coude sous épaule" tone="muted" />
+
+          <StepBadge x={270} text="2. LIGNE OBLIQUES" accent />
+          <Floor x1={196} x2={344} y={140} />
+          <Limb x1={226} y1={136} x2={248} y2={136} />
+          <Limb x1={228} y1={136} x2={230} y2={88} />
+          <Head cx={220} cy={78} r={7} />
+          <Limb x1={230} y1={88} x2={326} y2={134} thick />
+          <line x1={230} y1={88} x2={326} y2={134} stroke="var(--ok)" strokeWidth={1.4} strokeDasharray="3 3" />
+          <path d="M276 128 L276 104 M271 110 L276 104 L281 110" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <Label x={282} y={76} text={isLeft ? 'Oblique G ✓' : 'Oblique D ✓'} tone="ok" size={8.5} />
+          <Joint cx={276} cy={110} tone="ok" r={4.5} />
+          <Label x={270} y={160} text="Bassin haut & gainé" tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'abs-front-plank') {
+    return {
+      title: 'Planche de face (gainage abdos)',
+      alignmentCue: '1. Avant-bras au sol, épaules au-dessus des coudes',
+      cleanCue: '2. Rétroversion active (fessiers serrés, zéro cambrure)',
+      svg: (
+        <>
+          <StepDivider />
+          <StepBadge x={90} text="1. NE PAS CAMBRER" />
+          <Floor x1={16} x2={164} y={140} />
+          <Limb x1={44} y1={136} x2={64} y2={136} />
+          <Limb x1={46} y1={136} x2={48} y2={102} />
+          <Head cx={36} cy={96} r={6.5} />
+          <path d="M48 102 Q96 126 142 132" fill="none" stroke="var(--danger)" strokeWidth={5} strokeLinecap="round" />
+          <Label x={94} y={88} text="Cambrure ✗" tone="danger" size={8.5} />
+          <Label x={90} y={160} text="Gainage abdos (≠ planche)" tone="muted" size={8} />
+
+          <StepBadge x={270} text="2. HOLLOW ACTIF" accent />
+          <Floor x1={196} x2={344} y={140} />
+          <Limb x1={224} y1={136} x2={244} y2={136} />
+          <Limb x1={226} y1={136} x2={228} y2={98} />
+          <Head cx={216} cy={94} r={6.5} />
+          <path d="M228 98 Q276 92 326 132" fill="none" stroke="var(--ok)" strokeWidth={5.5} strokeLinecap="round" />
+          <Joint cx={228} cy={98} tone="skill" />
+          <Joint cx={278} cy={104} tone="ok" r={4.5} />
+          <Label x={282} y={76} text="Bassin rentré ✓" tone="ok" size={8.5} />
+          <Label x={270} y={160} text="Fessiers & abdos serrés" tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'abs-russian-twists') {
+    return {
+      title: 'Russian Twists contrôlés',
+      alignmentCue: '1. Buste droit incliné à 45° · genoux stables',
+      cleanCue: '2. Rotation des épaules complète (pas seulement les bras)',
+      svg: (
+        <>
+          <StepDivider />
+          <StepBadge x={90} text="1. POSITION V 45°" />
+          <Floor x1={16} x2={164} y={142} />
+          <Limb x1={60} y1={84} x2={88} y2={134} thick />
+          <Head cx={54} cy={70} r={7} />
+          <Limb x1={88} y1={134} x2={118} y2={106} thick />
+          <Limb x1={118} y1={106} x2={138} y2={122} />
+          <Joint cx={88} cy={134} tone="skill" />
+          <Label x={90} y={160} text="Dos long & stable" tone="muted" />
+
+          <StepBadge x={270} text="2. ROTATION BUSTE" accent />
+          <Floor x1={196} x2={344} y={142} />
+          <Limb x1={242} y1={84} x2={270} y2={134} thick />
+          <Head cx={236} cy={70} r={7} />
+          <Limb x1={270} y1={134} x2={300} y2={106} thick />
+          <Limb x1={300} y1={106} x2={320} y2={122} />
+          <path d="M222 100 Q256 122 292 98" fill="none" stroke="var(--accent)" strokeWidth={2.4} strokeLinecap="round" />
+          <path d="M286 94 L293 98 L287 104" fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <Joint cx={256} cy={108} tone="ok" r={4.5} />
+          <Label x={272} y={56} text="Gauche ↔ Droite ✓" tone="ok" size={8.5} />
+          <Label x={270} y={160} text="Sans à-coups" tone="ok" />
+        </>
+      ),
+    };
+  }
+
+  if (id === 'abs-boat-hold') {
+    return {
+      title: 'Bateau — Boat Hold (Navasana)',
+      alignmentCue: '1. Équilibre sur les ischions, poitrine ouverte',
+      cleanCue: '2. Dos droit en V net, bras parallèles au sol',
+      svg: (
+        <>
+          <StepDivider />
+          <StepBadge x={90} text="1. VERSION TUCK" />
+          <Floor x1={16} x2={164} y={142} />
+          <Limb x1={62} y1={86} x2={90} y2={132} thick />
+          <Head cx={56} cy={72} r={7} />
+          <Limb x1={90} y1={132} x2={114} y2={104} thick />
+          <Limb x1={114} y1={104} x2={136} y2={104} />
+          <Limb x1={70} y1={98} x2={106} y2={98} />
+          <Joint cx={90} cy={132} tone="skill" />
+          <Label x={90} y={160} text="Poitrine haute" tone="muted" />
+
+          <StepBadge x={270} text="2. BOAT EN V" accent />
+          <Floor x1={196} x2={344} y={142} />
+          <Limb x1={232} y1={78} x2={268} y2={134} thick />
+          <Head cx={226} cy={64} r={7} />
+          <Limb x1={268} y1={134} x2={326} y2={76} thick />
+          <Limb x1={244} y1={96} x2={292} y2={96} />
+          <line x1={240} y1={96} x2={302} y2={96} stroke="var(--ok)" strokeWidth={1.3} strokeDasharray="3 3" />
+          <Joint cx={268} cy={134} tone="ok" r={4.5} />
+          <Label x={278} y={56} text="V strict & immobile ✓" tone="ok" size={8.5} />
+          <Label x={270} y={160} text="Épaules abaissées" tone="ok" />
         </>
       ),
     };

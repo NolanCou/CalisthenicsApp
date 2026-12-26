@@ -3,6 +3,7 @@ import { generateWarmupSets, roundToIncrement } from './calculators.js';
 import { computeSkillProgression, computeWeightedProgression } from './progression.js';
 import { resolveExerciseForEquipment } from './substitution.js';
 import type {
+  AbsFinisherMode,
   AthleteProfile,
   BonusModule,
   ClimbingLog,
@@ -16,6 +17,7 @@ import type {
   TendonZone,
   WorkoutSession,
   WorkoutSet,
+  WorkoutTemplate,
 } from './schemas.js';
 
 export type TrainableSessionType =
@@ -65,7 +67,16 @@ interface ExerciseBlueprint {
   section: BlockSection;
   assistanceCue?: string;
   restSecOverride?: number;
+  setsOverride?: number;
+  repsOrSecOverride?: number;
   cuePrefix?: string;
+  exactCue?: string;
+  circuitGroupId?: string;
+  circuitLabel?: string;
+  circuitRounds?: number;
+  circuitMode?: 'rounds' | 'interval_30_10';
+  circuitWorkSec?: number;
+  circuitRestSec?: number;
 }
 
 const DEFAULT_WEIGHTED_LOAD_KG: Record<string, number> = {
@@ -585,6 +596,135 @@ export interface GenerateWorkoutSessionParams {
   recentClimbingLogs: ClimbingLog[];
   activeCheckin?: TendonCheckin;
   sessionSwaps?: Record<string, string>;
+  template?: WorkoutTemplate;
+  activeExerciseIds?: string[];
+  absFinisherMode?: AbsFinisherMode;
+}
+
+function makeAbsFinisherBlocks(
+  finisherMode: AbsFinisherMode,
+  catalog: Exercise[],
+  idPrefix: string,
+): PlannedExerciseBlock[] {
+  if (finisherMode === 'none') {
+    return [];
+  }
+  const byId = new Map(catalog.map((e) => [e.id, e]));
+  if (finisherMode === 'feeling') {
+    const items = [
+      { id: 'abs-lsit-floor', sets: 3, repsOrSec: 20, restSec: 60, cue: 'Complément abdos au feeling — L-Sit.' },
+      { id: 'abs-dragon-flag', sets: 3, repsOrSec: 6, restSec: 90, cue: 'Complément abdos au feeling — Dragon Flag strict.' },
+      { id: 'abs-bar-lsit', sets: 3, repsOrSec: 20, restSec: 60, cue: 'Complément abdos au feeling — L-Sit barre ou parallèles.' },
+    ];
+    return items.flatMap((item, idx) => {
+      const ex = byId.get(item.id);
+      if (!ex) return [];
+      return [{
+        exerciseId: ex.id,
+        section: 'accessory_core_prehab' as const,
+        progressionCue: item.cue,
+        sets: Array.from({ length: item.sets }, (_, sIdx) => ({
+          id: `${idPrefix}-abs-feel-${idx + 1}-${sIdx + 1}`,
+          exerciseId: ex.id,
+          setOrder: sIdx + 1,
+          isWarmup: false,
+          targetLoadKg: 0,
+          targetRepsOrSec: item.repsOrSec,
+          tempoOrPauseTag: ex.metricType === 'isometric_sec' ? ('strict_iso' as const) : ('standard' as const),
+          isClean: true,
+          restSec: item.restSec,
+        })),
+      }];
+    });
+  }
+
+  // circuit_30_10 in Nolan's exact order
+  const circuitIds: Array<{ id: string; repsOrSec: number; cue: string }> = [
+    { id: 'abs-lsit-floor', repsOrSec: 30, cue: 'Station 1/7 — L-Sit (30s / 10s récup).' },
+    { id: 'abs-leg-raises', repsOrSec: 15, cue: 'Station 2/7 — Montées de jambes (30s / 10s).' },
+    { id: 'abs-side-plank-left', repsOrSec: 30, cue: 'Station 3/7 — Planche côté gauche (abdos).' },
+    { id: 'abs-side-plank-right', repsOrSec: 30, cue: 'Station 4/7 — Planche côté droit (abdos).' },
+    { id: 'abs-front-plank', repsOrSec: 30, cue: 'Station 5/7 — Planche de face hollow (abdos).' },
+    { id: 'abs-russian-twists', repsOrSec: 20, cue: 'Station 6/7 — Russian Twists contrôlés.' },
+    { id: 'abs-boat-hold', repsOrSec: 30, cue: 'Station 7/7 — Bateau (Boat Hold).' },
+  ];
+  return circuitIds.flatMap((item, idx) => {
+    const ex = byId.get(item.id);
+    if (!ex) return [];
+    return [{
+      exerciseId: ex.id,
+      section: 'accessory_core_prehab' as const,
+      progressionCue: item.cue,
+      circuitGroupId: 'circuit-abs-30-10',
+      circuitLabel: 'Circuit Abdos 30s/10s',
+      circuitRounds: 2,
+      circuitMode: 'interval_30_10' as const,
+      circuitWorkSec: 30,
+      circuitRestSec: 10,
+      sets: Array.from({ length: 2 }, (_, sIdx) => ({
+        id: `${idPrefix}-abs-3010-${idx + 1}-${sIdx + 1}`,
+        exerciseId: ex.id,
+        setOrder: sIdx + 1,
+        isWarmup: false,
+        targetLoadKg: 0,
+        targetRepsOrSec: item.repsOrSec,
+        tempoOrPauseTag: ex.metricType === 'isometric_sec' ? ('strict_iso' as const) : ('standard' as const),
+        isClean: true,
+        restSec: 10,
+      })),
+    }];
+  });
+}
+
+export function appendAbsFinisherToSession(
+  session: WorkoutSession,
+  finisherMode: AbsFinisherMode,
+  catalog: Exercise[],
+): WorkoutSession {
+  if (finisherMode === 'none') {
+    return session;
+  }
+  const finisherBlocks = makeAbsFinisherBlocks(finisherMode, catalog, session.id);
+  if (finisherBlocks.length === 0) {
+    return session;
+  }
+  const existingIds = new Set(session.exercises.map((b) => b.exerciseId));
+  const filteredNew = finisherBlocks.filter((b) => !existingIds.has(b.exerciseId));
+  if (filteredNew.length === 0) {
+    return session;
+  }
+
+  // Keep total exercises <= 16 (Firestore rule invariant) by trimming non-essential warmups first if needed.
+  let base = [...session.exercises];
+  const overflow = base.length + filteredNew.length - 16;
+  if (overflow > 0) {
+    let toRemove = overflow;
+    base = base.filter((b) => {
+      if (toRemove > 0 && b.section === 'warmup') {
+        toRemove -= 1;
+        return false;
+      }
+      return true;
+    });
+    if (toRemove > 0) {
+      base = base.filter((b) => {
+        if (toRemove > 0 && b.section === 'accessory_core_prehab') {
+          toRemove -= 1;
+          return false;
+        }
+        return true;
+      });
+    }
+  }
+
+  const combined = [...base, ...filteredNew].slice(0, 16);
+  const addedMinutes = finisherMode === 'circuit_30_10' ? 12 : 10;
+  return {
+    ...session,
+    durationMin: Math.min(360, (session.durationMin ?? 70) + addedMinutes),
+    exercises: combined,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export function generateWorkoutSession(params: GenerateWorkoutSessionParams): WorkoutSession {
@@ -602,6 +742,9 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
     recentClimbingLogs,
     activeCheckin,
     sessionSwaps,
+    template,
+    activeExerciseIds,
+    absFinisherMode,
   } = params;
 
   const referenceIso = activeCheckin?.loggedAt ?? `${scheduledDate}T12:00:00.000Z`;
@@ -644,13 +787,28 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
   const completedCount = pastSessions.filter((s) => Boolean(s.completedAt)).length;
   const phaseInfo = getProgrammingPhase(completedCount);
 
-  const blueprints = buildBlueprints(
-    sessionType,
-    profile.activeBlock,
-    profile.bonusModule,
-    mode,
-    phaseInfo.phase,
-  );
+  const blueprints: ExerciseBlueprint[] = template
+    ? template.blocks.map((block) => ({
+        exerciseId: block.exerciseId,
+        section: block.section,
+        setsOverride: block.sets,
+        repsOrSecOverride: block.repsOrSec,
+        restSecOverride: block.restSec,
+        exactCue: block.cue,
+        circuitGroupId: block.circuitGroupId,
+        circuitLabel: block.circuitLabel,
+        circuitRounds: block.circuitRounds,
+        circuitMode: block.circuitMode,
+        circuitWorkSec: block.circuitWorkSec,
+        circuitRestSec: block.circuitRestSec,
+      }))
+    : buildBlueprints(
+        sessionType,
+        profile.activeBlock,
+        profile.bonusModule,
+        mode,
+        phaseInfo.phase,
+      );
 
   const exercises: PlannedExerciseBlock[] = [];
   const usedIdsInSection = new Set<string>();
@@ -665,20 +823,22 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
       preferences,
       sessionSwaps,
       blueprint.section === 'warmup' ? [] : avoidTendons,
+      activeExerciseIds,
     );
 
     const ex = resolved.exercise;
 
-    // Invariant: NEVER allow any front_lever_bonus exercise inside main sessions.
+    // Invariant: NEVER allow any front_lever_bonus exercise inside main sessions (unless explicit custom/template bonus).
     if (
+      !template &&
       sessionType !== 'bonus_6' &&
       (ex.category === 'front_lever_bonus' || !ex.allowedInMainSessions)
     ) {
       return;
     }
 
-    // Prevent identical duplicates within the same section after fallback substitution.
-    const dedupKey = `${blueprint.section}:${ex.id}`;
+    // Prevent identical duplicates within the same section after fallback substitution (unless distinct circuit stations).
+    const dedupKey = `${blueprint.section}:${blueprint.circuitGroupId ?? ''}:${ex.id}`;
     if (usedIdsInSection.has(dedupKey)) {
       return;
     }
@@ -686,7 +846,7 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
 
     const past = analyzePastExposure(ex, pastSessions);
     let targetLoadKg = 0;
-    let targetRepsOrSec = ex.repRangeMin;
+    let targetRepsOrSec = blueprint.repsOrSecOverride ?? ex.repRangeMin;
     let tempoTag: TempoOrPauseTag =
       ex.metricType === 'isometric_sec'
         ? 'strict_iso'
@@ -695,16 +855,17 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
           : 'standard';
     let assistanceCue = blueprint.assistanceCue ?? past?.lastAssistanceCue;
     let progressionCue =
-      ex.metricType === 'weighted_reps'
+      blueprint.exactCue ??
+      (ex.metricType === 'weighted_reps'
         ? `Valider ${ex.repRangeMax} reps strictes (RPE ≤ 8,5) avant +${minInc} kg.`
-        : `Viser ${ex.repRangeMin}–${ex.repRangeMax}${ex.metricType === 'isometric_sec' ? ' s' : ' reps'} propres sans échec.`;
+        : `Viser ${ex.repRangeMin}–${ex.repRangeMax}${ex.metricType === 'isometric_sec' ? ' s' : ' reps'} propres sans échec.`);
 
     const hasBeltPlates = equipmentProfile.availableEquipment.includes('dip_belt_plates');
 
     if (ex.metricType === 'weighted_reps') {
       if (!hasBeltPlates) {
         targetLoadKg = 0;
-        targetRepsOrSec = ex.repRangeMin;
+        targetRepsOrSec = blueprint.repsOrSecOverride ?? ex.repRangeMin;
         tempoTag = ex.category === 'weighted_dip' ? 'pause_bottom_1s' : 'pause_top_1s';
         progressionCue = `Sans ceinture de lest : exécution poids de corps en tempo/pause strict (${ex.repRangeMin}–${ex.repRangeMax} reps).`;
       } else {
@@ -731,10 +892,10 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
           targetLoadKg = prog.nextLoadKg;
           targetRepsOrSec = prog.nextTargetReps;
           tempoTag = prog.nextTempoTag;
-          progressionCue = prog.rationale;
+          progressionCue = blueprint.exactCue ? `${blueprint.exactCue} · ${prog.rationale}` : prog.rationale;
         } else {
           targetLoadKg = roundToIncrement(baseLoad, minInc);
-          targetRepsOrSec = ex.repRangeMin;
+          targetRepsOrSec = blueprint.repsOrSecOverride ?? ex.repRangeMin;
         }
 
         if (isDeload && targetLoadKg > 0) {
@@ -765,9 +926,14 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
         feedback: past.postFeedback,
         currentAssistanceCue: assistanceCue,
       });
-      targetRepsOrSec = skillProg.nextTarget;
+      targetRepsOrSec =
+        blueprint.circuitMode === 'interval_30_10'
+          ? blueprint.repsOrSecOverride ?? skillProg.nextTarget
+          : skillProg.nextTarget;
       assistanceCue = skillProg.nextAssistanceCue;
-      progressionCue = skillProg.rationale;
+      progressionCue = blueprint.exactCue
+        ? `${blueprint.exactCue} · ${skillProg.rationale}`
+        : skillProg.rationale;
 
       if (isDeload) {
         targetRepsOrSec = Math.max(1, Math.round(targetRepsOrSec * 0.85));
@@ -775,9 +941,10 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
       }
     } else {
       targetRepsOrSec =
-        ex.metricType === 'isometric_sec'
+        blueprint.repsOrSecOverride ??
+        (ex.metricType === 'isometric_sec'
           ? Math.round((ex.repRangeMin + ex.repRangeMax) / 2)
-          : ex.repRangeMin;
+          : ex.repRangeMin);
       if (isDeload) {
         targetRepsOrSec = Math.max(1, Math.round(targetRepsOrSec * 0.85));
         progressionCue = `Décharge active : volume réduit (-40 %) et qualité technique.`;
@@ -789,13 +956,22 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
     targetLoadKg = Math.max(0, Math.min(200, targetLoadKg));
     targetRepsOrSec = clampInt(targetRepsOrSec, 1, 300);
 
-    const workingCount = adjustWorkingSetsCount(
-      ex,
-      blueprint.section,
-      profile.activeBlock,
-      mode,
-      isDeload,
-    );
+    const baseWorkingCount = blueprint.setsOverride
+      ? blueprint.circuitMode === 'interval_30_10'
+        ? blueprint.circuitRounds ?? blueprint.setsOverride
+        : isDeload
+          ? Math.max(1, Math.round(blueprint.setsOverride * 0.6))
+          : mode === 'protection' && blueprint.section !== 'accessory_core_prehab'
+            ? Math.max(1, Math.round(blueprint.setsOverride * 0.75))
+            : blueprint.setsOverride
+      : adjustWorkingSetsCount(
+          ex,
+          blueprint.section,
+          profile.activeBlock,
+          mode,
+          isDeload,
+        );
+    const workingCount = clampInt(baseWorkingCount, 1, 8);
 
     const sets: WorkoutSet[] = [];
     let setOrder = 1;
@@ -861,19 +1037,27 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
         : {}),
       ...(past?.summary ? { lastSessionSummary: past.summary } : {}),
       progressionCue: truncate(finalProgressionCue, 220),
+      ...(blueprint.circuitGroupId ? { circuitGroupId: blueprint.circuitGroupId } : {}),
+      ...(blueprint.circuitLabel ? { circuitLabel: blueprint.circuitLabel } : {}),
+      ...(blueprint.circuitRounds ? { circuitRounds: blueprint.circuitRounds } : {}),
+      ...(blueprint.circuitMode ? { circuitMode: blueprint.circuitMode } : {}),
+      ...(blueprint.circuitWorkSec ? { circuitWorkSec: blueprint.circuitWorkSec } : {}),
+      ...(blueprint.circuitRestSec ? { circuitRestSec: blueprint.circuitRestSec } : {}),
       sets,
     });
   });
 
   const finalExercises = exercises.slice(0, 16);
 
-  return {
+  const baseSession: WorkoutSession = {
     id,
     ownerId,
     scheduledDate,
     sessionType,
     title: truncate(
-      getSessionTitle(sessionType, sessionType === 'bonus_6' ? profile.bonusModule : undefined),
+      template
+        ? template.name
+        : getSessionTitle(sessionType, sessionType === 'bonus_6' ? profile.bonusModule : undefined),
       120,
     ),
     blockSnapshot: profile.activeBlock,
@@ -881,9 +1065,15 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
     mode,
     ...(sessionType === 'bonus_6' ? { bonusModule: profile.bonusModule } : {}),
     isDeload,
+    ...(template ? { durationMin: template.durationMin } : {}),
     exercises: finalExercises,
     updatedAt: new Date().toISOString(),
   };
+
+  if (absFinisherMode && absFinisherMode !== 'none' && template?.category !== 'abs') {
+    return appendAbsFinisherToSession(baseSession, absFinisherMode, catalog);
+  }
+  return baseSession;
 }
 
 export function applyExpressModeToSession(session: WorkoutSession): WorkoutSession {

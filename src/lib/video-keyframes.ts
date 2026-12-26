@@ -1,3 +1,8 @@
+import {
+  computeAdaptiveVideoFramePlan,
+  type AdaptiveVideoFramePlan,
+} from '../domain/calculators.js';
+
 export interface ExtractedKeyframe {
   timestampSec: number;
   mimeType: 'image/jpeg';
@@ -8,6 +13,7 @@ export interface VideoExtractionResult {
   frames: ExtractedKeyframe[];
   durationSec: number;
   previewDataUrls: string[];
+  framePlan: AdaptiveVideoFramePlan;
 }
 
 export interface ExtractKeyframesOptions {
@@ -29,7 +35,7 @@ function waitForEvent(
       cleanup();
       reject(
         new Error(
-          'La lecture de la vidéo a pris trop de temps. Essaie un clip plus court (5 à 25 s).',
+          'La lecture de la vidéo a pris trop de temps. Essaie un clip plus court (5 à 35 s).',
         ),
       );
     }, timeoutMs);
@@ -92,11 +98,6 @@ export async function extractVideoKeyframes(
     throw new Error('Sélectionne une vidéo valide (.MOV, .MP4 ou .WebM).');
   }
 
-  const frameCount = Math.min(24, Math.max(12, options.targetFrames ?? 20));
-  const maxWidth = Math.min(1024, Math.max(320, options.maxWidth ?? 840));
-  const maxEdge = Math.min(1024, Math.max(maxWidth, 960));
-  const jpegQuality = Math.min(0.88, Math.max(0.4, options.jpegQuality ?? 0.78));
-
   const objectUrl = URL.createObjectURL(file);
   const video = document.createElement('video');
   video.muted = true;
@@ -121,8 +122,28 @@ export async function extractVideoKeyframes(
       );
     }
 
-    const sourceWidth = video.videoWidth || maxWidth;
-    const sourceHeight = video.videoHeight || Math.round((maxWidth * 9) / 16);
+    const adaptivePlan = computeAdaptiveVideoFramePlan(rawDuration);
+    const frameCount = Math.min(
+      36,
+      Math.max(8, options.targetFrames ?? adaptivePlan.targetFrames),
+    );
+    const maxEdge = Math.min(
+      1024,
+      Math.max(320, options.maxWidth ?? adaptivePlan.maxEdgePx),
+    );
+    const jpegQuality = Math.min(
+      0.88,
+      Math.max(0.4, options.jpegQuality ?? adaptivePlan.jpegQuality),
+    );
+    const effectivePlan: AdaptiveVideoFramePlan = {
+      targetFrames: frameCount,
+      maxEdgePx: maxEdge,
+      jpegQuality,
+      approxFps: Number((frameCount / Math.max(0.5, rawDuration)).toFixed(2)),
+    };
+
+    const sourceWidth = video.videoWidth || maxEdge;
+    const sourceHeight = video.videoHeight || Math.round((maxEdge * 9) / 16);
     const largestSide = Math.max(sourceWidth, sourceHeight);
     const scale = largestSide > maxEdge ? maxEdge / largestSide : 1;
     const targetWidth = Math.max(1, Math.round(sourceWidth * scale));
@@ -169,6 +190,7 @@ export async function extractVideoKeyframes(
       frames,
       durationSec: Number(rawDuration.toFixed(2)),
       previewDataUrls,
+      framePlan: effectivePlan,
     };
   } finally {
     video.pause();

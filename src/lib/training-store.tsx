@@ -66,9 +66,16 @@ import type {
   SessionType,
   TendonCheckin,
   TrainingBlock,
+  TrainingManagerConfig,
   WeeklySchedule,
   WorkoutSession,
+  WorkoutTemplate,
 } from '../domain/schemas.js';
+import {
+  createDefaultTrainingManagerConfig,
+  createDefaultWorkoutTemplates,
+  resolveTemplateForSessionType,
+} from '../domain/templates.js';
 import {
   generateWorkoutSession,
   type TrainableSessionType,
@@ -187,6 +194,14 @@ export interface TrainingContextValue {
   aiKeyStatus: AiKeyStatus;
   refreshAiKeyStatus: () => Promise<void>;
   saveAiApiKey: (apiKey: string) => Promise<{ ok: boolean; error?: string }>;
+
+  trainingConfig: TrainingManagerConfig;
+  activeExerciseIds: string[];
+  workoutTemplates: WorkoutTemplate[];
+  toggleActiveExercise: (exerciseId: string) => Promise<boolean>;
+  saveWorkoutTemplate: (template: WorkoutTemplate) => Promise<boolean>;
+  deleteWorkoutTemplate: (templateId: string) => Promise<boolean>;
+  resetTrainingManagerDefaults: () => Promise<boolean>;
 
   updateProfile: (patch: Partial<AthleteProfile>) => Promise<boolean>;
   switchBlock: (block: TrainingBlock) => Promise<boolean>;
@@ -459,6 +474,9 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
   const [aiHistory, setAiHistory] = useState<AiHistoryEntry[]>(initialSeed.aiHistory);
 
   const [sessionSwaps, setSessionSwaps] = useState<Record<string, string>>({});
+  const [trainingConfig, setTrainingConfig] = useState<TrainingManagerConfig>(() =>
+    createDefaultTrainingManagerConfig(DEFAULT_OWNER_ID),
+  );
   const [aiKeyStatus, setAiKeyStatus] = useState<AiKeyStatus>({
     configured: false,
     source: 'none',
@@ -492,6 +510,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     setPersonalRecords(seed.personalRecords);
     setAiHistory(seed.aiHistory);
     setSessionSwaps({});
+    setTrainingConfig(createDefaultTrainingManagerConfig(DEFAULT_OWNER_ID));
     setAiKeyStatus({
       configured: false,
       source: 'none',
@@ -703,12 +722,12 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        // Fire-and-forget one-time server migration so offline launches never block onSnapshot.
+        // Hydrate training manager config non-blockingly; never wipe existing user history.
         void (async () => {
           try {
             const token = await nextUser.getIdToken();
-            const response = await fetch('/api/account/apply-migrations', {
-              method: 'POST',
+            const response = await fetch('/api/account/training-config', {
+              method: 'GET',
               headers: {
                 Authorization: `Bearer ${token}`,
               },
@@ -717,24 +736,24 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
               return;
             }
             const payload = (await response.json()) as {
-              applied?: boolean;
-              deleted?: {
-                workoutSessions?: number;
-                climbingLogs?: number;
-                tendonCheckins?: number;
-              };
+              configured?: boolean;
+              config?: TrainingManagerConfig | null;
             };
-            const deletedTotal =
-              (payload.deleted?.workoutSessions ?? 0) +
-              (payload.deleted?.climbingLogs ?? 0) +
-              (payload.deleted?.tendonCheckins ?? 0);
-            if (payload.applied === true && deletedTotal > 0 && !cancelled) {
-              showNotice(
-                'Historique des séances remis à zéro pour démarrer proprement (vidéos, records et réglages conservés).',
-              );
+            if (payload.configured && payload.config && !cancelled) {
+              const defaults = createDefaultWorkoutTemplates();
+              const existingIds = new Set(payload.config.templates.map((t) => t.id));
+              const mergedTemplates = [
+                ...payload.config.templates,
+                ...defaults.filter((d) => !existingIds.has(d.id)),
+              ];
+              setTrainingConfig({
+                ...payload.config,
+                ownerId: nextUser.uid,
+                templates: mergedTemplates.slice(0, 20),
+              });
             }
           } catch {
-            // Offline or transient error: retry automatically on next sign-in/launch.
+            // Offline or transient error: keep current config cleanly.
           }
         })();
 
@@ -924,6 +943,11 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       return null;
     }
 
+    const template = resolveTemplateForSessionType(
+      todaySlot.sessionType,
+      trainingConfig.templates,
+    );
+
     return generateWorkoutSession({
       id: `session-${todayIso}-${todaySlot.sessionType}`,
       ownerId: user?.uid ?? profile.ownerId,
@@ -938,6 +962,8 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       recentClimbingLogs: climbingLogs,
       activeCheckin,
       sessionSwaps,
+      template,
+      activeExerciseIds: trainingConfig.activeExerciseIds,
     });
   }, [
     activeCheckin,
@@ -947,6 +973,8 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     profile,
     sessionSwaps,
     tendonCheckins,
+    trainingConfig.activeExerciseIds,
+    trainingConfig.templates,
     user?.uid,
     weeklySchedule.days,
     workoutSessions,
@@ -2222,6 +2250,114 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     [aiHistory, ensureSignedIn, preferences, showNotice],
   );
 
+  const persistTrainingConfig = useCallback(
+    async (nextConfig: TrainingManagerConfig, noticeMessage: string): Promise<boolean> => {
+      setTrainingConfig(nextConfig);
+      const activeUser = userRef.current;
+      if (!activeUser) {
+        showNotice(`${noticeMessage} (local — connecte-toi pour synchroniser).`);
+        return true;
+      }
+      try {
+        const token = await activeUser.getIdToken();
+        const response = await fetch('/api/account/training-config', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            ...nextConfig,
+            ownerId: activeUser.uid,
+            updatedAt: new Date().toISOString(),
+          }),
+        });
+        if (!response.ok) {
+          showNotice('Impossible de sauvegarder cette configuration pour le moment.');
+          return false;
+        }
+        const payload = (await response.json()) as { config?: TrainingManagerConfig };
+        if (payload.config) {
+          setTrainingConfig(payload.config);
+        }
+        showNotice(noticeMessage);
+        return true;
+      } catch {
+        showNotice('Modification appliquée localement (synchronisation au retour réseau).');
+        return true;
+      }
+    },
+    [showNotice],
+  );
+
+  const toggleActiveExercise = useCallback(
+    async (exerciseId: string): Promise<boolean> => {
+      const current = trainingConfig.activeExerciseIds;
+      const exists = current.includes(exerciseId);
+      if (exists && current.length <= 1) {
+        showNotice('Garde au moins 1 exercice actif.');
+        return false;
+      }
+      const nextIds = exists
+        ? current.filter((id) => id !== exerciseId)
+        : [...current, exerciseId];
+      const nextConfig: TrainingManagerConfig = {
+        ...trainingConfig,
+        activeExerciseIds: nextIds,
+        updatedAt: new Date().toISOString(),
+      };
+      return persistTrainingConfig(
+        nextConfig,
+        exists
+          ? 'Exercice mis en réserve.'
+          : 'Exercice activé dans ton pool focus.',
+      );
+    },
+    [persistTrainingConfig, showNotice, trainingConfig],
+  );
+
+  const saveWorkoutTemplate = useCallback(
+    async (template: WorkoutTemplate): Promise<boolean> => {
+      const exists = trainingConfig.templates.some((t) => t.id === template.id);
+      const nextTemplates = exists
+        ? trainingConfig.templates.map((t) => (t.id === template.id ? template : t))
+        : [...trainingConfig.templates, template].slice(0, 20);
+      const nextConfig: TrainingManagerConfig = {
+        ...trainingConfig,
+        templates: nextTemplates,
+        updatedAt: new Date().toISOString(),
+      };
+      return persistTrainingConfig(nextConfig, `Séance « ${template.shortName} » enregistrée.`);
+    },
+    [persistTrainingConfig, trainingConfig],
+  );
+
+  const deleteWorkoutTemplate = useCallback(
+    async (templateId: string): Promise<boolean> => {
+      const target = trainingConfig.templates.find((t) => t.id === templateId);
+      if (!target || target.isDefault) {
+        showNotice('Les séances par défaut ne peuvent pas être supprimées.');
+        return false;
+      }
+      const nextConfig: TrainingManagerConfig = {
+        ...trainingConfig,
+        templates: trainingConfig.templates.filter((t) => t.id !== templateId),
+        updatedAt: new Date().toISOString(),
+      };
+      return persistTrainingConfig(nextConfig, 'Séance personnalisée supprimée.');
+    },
+    [persistTrainingConfig, showNotice, trainingConfig],
+  );
+
+  const resetTrainingManagerDefaults = useCallback(async (): Promise<boolean> => {
+    const uid = userRef.current?.uid ?? DEFAULT_OWNER_ID;
+    const defaults = createDefaultTrainingManagerConfig(uid);
+    return persistTrainingConfig(
+      defaults,
+      'Séances types et pool focus (32 exercices) restaurés.',
+    );
+  }, [persistTrainingConfig]);
+
   const value: TrainingContextValue = {
     user,
     authLoading,
@@ -2259,6 +2395,14 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     aiKeyStatus,
     refreshAiKeyStatus,
     saveAiApiKey,
+
+    trainingConfig,
+    activeExerciseIds: trainingConfig.activeExerciseIds,
+    workoutTemplates: trainingConfig.templates,
+    toggleActiveExercise,
+    saveWorkoutTemplate,
+    deleteWorkoutTemplate,
+    resetTrainingManagerDefaults,
 
     updateProfile,
     switchBlock,

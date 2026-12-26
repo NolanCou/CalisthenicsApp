@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { enforceStrictVideoVerdict } from '../../server/ai-coach.js';
-import type { AiVideoAnalysisResult } from '../../src/domain/schemas.js';
+import {
+  GEMINI_VISION_MODEL_CANDIDATES,
+  enforceStrictVideoVerdict,
+  normalizeVideoAnalysisCandidate,
+} from '../../server/ai-coach.js';
+import {
+  AiVideoAnalysisResultSchema,
+  type AiVideoAnalysisResult,
+} from '../../src/domain/schemas.js';
 
 function makeBaseResult(overrides: Partial<AiVideoAnalysisResult> = {}): AiVideoAnalysisResult {
   return {
@@ -100,5 +107,39 @@ describe('enforceStrictVideoVerdict', () => {
     const result = enforceStrictVideoVerdict(makeBaseResult());
     expect(result.verdict).toBe('clean');
     expect(result.proposedActions).toHaveLength(1);
+  });
+
+  it('prioritizes fast vision models (gemini-3.5-flash) ahead of slower alternatives', () => {
+    expect(GEMINI_VISION_MODEL_CANDIDATES[0]).toBe('gemini-3.5-flash');
+    expect(GEMINI_VISION_MODEL_CANDIDATES).not.toContain('gemini-3.5-pro');
+  });
+
+  it('normalizes oversized fields and missing technical points/drills to satisfy schema', () => {
+    const normalized = normalizeVideoAnalysisCandidate(
+      {
+        verdict: 'CLEAN',
+        confidence: 1.4,
+        checklistFindings: [
+          {
+            criterion: 'A'.repeat(240),
+            passed: true,
+            observation: 'B'.repeat(320),
+          },
+        ],
+        technicalPoints: ['Un seul point'],
+        correctiveDrills: [],
+        summary: 'C'.repeat(600),
+      },
+      'weighted-pullup',
+    );
+    const parsed = AiVideoAnalysisResultSchema.safeParse(normalized);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.confidence).toBe(1);
+      expect(parsed.data.technicalPoints.length).toBeGreaterThanOrEqual(2);
+      expect(parsed.data.correctiveDrills.length).toBeGreaterThanOrEqual(1);
+      expect(parsed.data.summary.length).toBeLessThanOrEqual(500);
+      expect(parsed.data.exerciseId).toBe('weighted-pullup');
+    }
   });
 });

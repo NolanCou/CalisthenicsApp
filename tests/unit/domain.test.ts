@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { EXERCISE_CATALOG, getExerciseById } from '../../src/data/exercises.js';
 import {
+  DEFAULT_ACTIVE_EXERCISE_IDS,
   ExerciseSchema,
   STANDARD_PLATES_KG,
   WeeklyScheduleSchema,
   WorkoutSessionSchema,
+  WorkoutTemplateSchema,
+  appendAbsFinisherToSession,
   applyExpressModeToSession,
   applyFeedbackModifier,
   calculatePlateLoadout,
   calculateRelativeStrengthPercent,
+  computeAdaptiveVideoFramePlan,
   computeCheckinMode,
   computeLifetimeStats,
   computeSkillProgression,
@@ -19,7 +23,9 @@ import {
   createDefaultEquipmentProfiles,
   createDefaultPersonalRecords,
   createDefaultTendonCheckins,
+  createDefaultTrainingManagerConfig,
   createDefaultWeeklySchedule,
+  createDefaultWorkoutTemplates,
   deduplicateByCalendarDay,
   estimateStrict1RM,
   evaluateDeloadStatus,
@@ -34,6 +40,7 @@ import {
   isExerciseCompatibleWithEquipment,
   replanWeekAfterDayOverride,
   resolveExerciseForEquipment,
+  resolveTemplateForSessionType,
   roundToIncrement,
   swapScheduleDays,
   validateWeeklySchedule,
@@ -1668,8 +1675,8 @@ describe('clean defaults, day deduplication, PR separation, phases & standardize
     expect(push2.exercises.some((e) => e.exerciseId === 'hs-back-to-wall')).toBe(true);
   });
 
-  it('validates all 61 catalog exercises have standardName, videoSearchQuery, and existing fallbacks', () => {
-    expect(EXERCISE_CATALOG).toHaveLength(61);
+  it('validates all 70 catalog exercises have standardName, videoSearchQuery, and existing fallbacks', () => {
+    expect(EXERCISE_CATALOG).toHaveLength(70);
     const idSet = new Set(EXERCISE_CATALOG.map((e) => e.id));
     for (const ex of EXERCISE_CATALOG) {
       expect(ExerciseSchema.parse(ex)).toBeTruthy();
@@ -1685,6 +1692,116 @@ describe('clean defaults, day deduplication, PR separation, phases & standardize
         expect(idSet.has(ex.barOnlyAlternativeId)).toBe(true);
       }
     }
+  });
+
+  it('computes duration-adaptive video keyframe plans across short, medium, and long clips', () => {
+    const shortPlan = computeAdaptiveVideoFramePlan(3);
+    expect(shortPlan.targetFrames).toBeGreaterThanOrEqual(10);
+    expect(shortPlan.targetFrames).toBeLessThanOrEqual(14);
+    expect(shortPlan.maxEdgePx).toBe(800);
+
+    const medPlan = computeAdaptiveVideoFramePlan(12);
+    expect(medPlan.targetFrames).toBeGreaterThanOrEqual(14);
+    expect(medPlan.targetFrames).toBeLessThanOrEqual(24);
+    expect(medPlan.maxEdgePx).toBe(720);
+
+    const longPlan = computeAdaptiveVideoFramePlan(35);
+    expect(longPlan.targetFrames).toBeGreaterThanOrEqual(24);
+    expect(longPlan.targetFrames).toBeLessThanOrEqual(36);
+    expect(longPlan.maxEdgePx).toBe(640);
+  });
+
+  it('seeds 32 active focus exercises and 10 valid workout templates including exact Abs 30/10 circuit order', () => {
+    const idSet = new Set(EXERCISE_CATALOG.map((e) => e.id));
+    const activeSet = new Set(DEFAULT_ACTIVE_EXERCISE_IDS);
+    expect(DEFAULT_ACTIVE_EXERCISE_IDS).toHaveLength(32);
+    expect(activeSet.size).toBe(32);
+    expect(EXERCISE_CATALOG.length - activeSet.size).toBe(38);
+    for (const id of DEFAULT_ACTIVE_EXERCISE_IDS) {
+      expect(idSet.has(id)).toBe(true);
+    }
+
+    const config = createDefaultTrainingManagerConfig('preview-athlete', NOW_ISO);
+    expect(config.templates).toHaveLength(10);
+    for (const tpl of config.templates) {
+      expect(WorkoutTemplateSchema.parse(tpl)).toBeTruthy();
+      for (const blk of tpl.blocks) {
+        expect(idSet.has(blk.exerciseId)).toBe(true);
+      }
+    }
+
+    const pullTpl = config.templates.find((t) => t.id === 'tpl-pull-force')!;
+    expect(pullTpl.blocks.some((b) => b.circuitGroupId === 'circuit-pull-force')).toBe(true);
+    const push1Tpl = config.templates.find((t) => t.id === 'tpl-push-1')!;
+    expect(push1Tpl.blocks.some((b) => b.circuitGroupId === 'circuit-push-1')).toBe(true);
+
+    const absCircuit = config.templates.find((t) => t.id === 'tpl-abs-circuit')!;
+    expect(absCircuit.blocks.map((b) => b.exerciseId)).toEqual([
+      'abs-lsit-floor',
+      'abs-leg-raises',
+      'abs-side-plank-left',
+      'abs-side-plank-right',
+      'abs-front-plank',
+      'abs-russian-twists',
+      'abs-boat-hold',
+    ]);
+    expect(absCircuit.blocks.every((b) => b.circuitMode === 'interval_30_10')).toBe(true);
+  });
+
+  it('generates template sessions with circuit metadata and appends abs finisher staying <= 16 exercises', () => {
+    const templates = createDefaultWorkoutTemplates(NOW_ISO);
+    const pullTemplate = resolveTemplateForSessionType('pull_force_mu', templates)!;
+    const baseSession = generateWorkoutSession({
+      id: 'tpl-pull-test',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-26',
+      sessionType: 'pull_force_mu',
+      profile: createDefaultAthleteProfile(),
+      equipmentProfile: getPreset('street_gym'),
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+      template: pullTemplate,
+      activeExerciseIds: [...DEFAULT_ACTIVE_EXERCISE_IDS],
+    });
+    expect(baseSession.exercises.some((e) => e.circuitGroupId === 'circuit-pull-force')).toBe(true);
+    expect(WorkoutSessionSchema.parse(baseSession)).toBeTruthy();
+
+    const withAbs = appendAbsFinisherToSession(baseSession, 'circuit_30_10', EXERCISE_CATALOG);
+    expect(withAbs.exercises.length).toBeLessThanOrEqual(16);
+    expect(withAbs.exercises.some((e) => e.circuitMode === 'interval_30_10')).toBe(true);
+    expect(WorkoutSessionSchema.parse(withAbs)).toBeTruthy();
+  });
+
+  it('prioritizes activeExerciseIds focus pool during equipment substitution', () => {
+    const vacNone = getPreset('vacation_none');
+    const excludedWeightedDip: ExercisePreference[] = [
+      {
+        id: 'pref-ex-dip',
+        ownerId: 'preview-athlete',
+        exerciseId: 'weighted-dip',
+        status: 'excluded',
+        updatedAt: NOW_ISO,
+      },
+    ];
+    const resolved = resolveExerciseForEquipment(
+      'weighted-dip',
+      EXERCISE_CATALOG,
+      vacNone,
+      excludedWeightedDip,
+      undefined,
+      undefined,
+      ['diamond-planche-lean-pushup'],
+    );
+    expect(resolved.substituted).toBe(true);
+    expect(resolved.exercise.id).toBe('diamond-planche-lean-pushup');
+    expect(
+      getAlternativeExercises('weighted-dip', EXERCISE_CATALOG, vacNone, [], [
+        'diamond-planche-lean-pushup',
+      ])[0]?.id,
+    ).toBe('diamond-planche-lean-pushup');
   });
 });
 

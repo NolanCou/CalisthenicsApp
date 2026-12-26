@@ -1,26 +1,38 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Moon, Play, Sun } from 'lucide-react';
 import { useTraining } from '../lib/training-store.tsx';
 import { Badge, Button, Card, SegmentedTabs } from '../components/ui/Primitives.tsx';
 import { BLOCK_LABELS, SESSION_TYPE_LABELS } from '../components/ui/domain-labels.ts';
 import { WeekPlanner } from '../components/planning/WeekPlanner.tsx';
 import { BonusModuleCard } from '../components/planning/BonusModuleCard.tsx';
+import { WorkoutManagerPanel } from '../components/planning/WorkoutManagerPanel.tsx';
 import { CheckInCard } from '../components/workout/CheckInCard.tsx';
 import { ClimbingQuickLog } from '../components/planning/ClimbingQuickLog.tsx';
 import { DeloadControlCard } from '../components/planning/DeloadControlCard.tsx';
 import { BlockAndEquipmentPanel } from '../components/planning/BlockAndEquipmentPanel.tsx';
 
-export type SetupSubTab = 'planning' | 'readiness' | 'gear';
+export type SetupSubTab = 'planning' | 'templates' | 'readiness' | 'gear';
 
 interface SetupPageProps {
+  initialSubTab?: SetupSubTab;
+  onSubTabChange?: (next: SetupSubTab) => void;
   onLaunchWorkout: () => void;
+  onLaunchTemplate?: (templateId: string) => void;
 }
 
-export function SetupPage({ onLaunchWorkout }: SetupPageProps) {
+export function SetupPage({
+  initialSubTab = 'planning',
+  onSubTabChange,
+  onLaunchWorkout,
+  onLaunchTemplate,
+}: SetupPageProps) {
   const {
     theme,
     toggleTheme,
     profile,
+    catalog,
+    activeExerciseIds,
+    workoutTemplates,
     equipmentProfiles,
     activeEquipmentProfile,
     weeklySchedule,
@@ -40,9 +52,22 @@ export function SetupPage({ onLaunchWorkout }: SetupPageProps) {
     snoozeDeload,
     skipDeloadReset,
     logClimbing,
+    toggleActiveExercise,
+    saveWorkoutTemplate,
+    deleteWorkoutTemplate,
+    resetTrainingManagerDefaults,
   } = useTraining();
 
-  const [subTab, setSubTab] = useState<SetupSubTab>('planning');
+  const [subTab, setSubTab] = useState<SetupSubTab>(initialSubTab);
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  function handleTabChange(next: SetupSubTab) {
+    setSubTab(next);
+    onSubTabChange?.(next);
+  }
 
   const latestClimbingLog = useMemo(() => {
     if (climbingLogs.length === 0) return null;
@@ -62,7 +87,7 @@ export function SetupPage({ onLaunchWorkout }: SetupPageProps) {
             Setup &amp; Planning
           </h1>
           <p className="mt-0.5 text-xs font-medium" style={{ color: 'var(--muted)' }}>
-            Semaine, état tendineux, bloc &amp; matériel réunis au même endroit.
+            Semaine, séances types, état tendineux &amp; matériel réunis au même endroit.
           </p>
         </div>
         <button
@@ -101,11 +126,12 @@ export function SetupPage({ onLaunchWorkout }: SetupPageProps) {
       <SegmentedTabs
         idPrefix="setup-subtab"
         value={subTab}
-        onChange={setSubTab}
+        onChange={handleTabChange}
         options={[
           { value: 'planning', label: 'Semaine' },
-          { value: 'readiness', label: 'Forme & Bloc' },
-          { value: 'gear', label: 'Bloc & Matos' },
+          { value: 'templates', label: 'Séances' },
+          { value: 'readiness', label: 'Forme' },
+          { value: 'gear', label: 'Matos' },
         ]}
       />
 
@@ -133,6 +159,27 @@ export function SetupPage({ onLaunchWorkout }: SetupPageProps) {
             }}
           />
         </div>
+      ) : null}
+
+      {subTab === 'templates' ? (
+        <WorkoutManagerPanel
+          catalog={catalog}
+          templates={workoutTemplates}
+          activeExerciseIds={activeExerciseIds}
+          onLaunchTemplate={(templateId) => {
+            if (onLaunchTemplate) {
+              onLaunchTemplate(templateId);
+            } else {
+              window.dispatchEvent(
+                new CustomEvent('apex:launch-template', { detail: { templateId } }),
+              );
+            }
+          }}
+          onToggleActiveExercise={toggleActiveExercise}
+          onSaveTemplate={saveWorkoutTemplate}
+          onDeleteTemplate={deleteWorkoutTemplate}
+          onResetDefaults={resetTrainingManagerDefaults}
+        />
       ) : null}
 
       {subTab === 'readiness' ? (

@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
   CalendarDays,
+  GripVertical,
   Lock,
   Mountain,
   RefreshCw,
@@ -44,7 +45,11 @@ export function WeekPlanner({
 }: WeekPlannerProps) {
   const [selectedSwapDay, setSelectedSwapDay] = useState<number | null>(null);
   const [editingDay, setEditingDay] = useState<ScheduleDaySlot | null>(null);
+  const [draggingDayIndex, setDraggingDayIndex] = useState<number | null>(null);
+  const [dragOverDayIndex, setDragOverDayIndex] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const dragSourceRef = useRef<number | null>(null);
+  const dragTargetRef = useRef<number | null>(null);
 
   const climbingDays = useMemo(
     () => schedule.days.filter((d) => d.sessionType === 'climbing').map((d) => d.dayIndex),
@@ -59,6 +64,73 @@ export function WeekPlanner({
     const computed = validateWeeklySchedule(schedule.days, climbingLogs);
     return Array.from(new Set([...schedule.warnings, ...computed]));
   }, [schedule.days, schedule.warnings, climbingLogs]);
+
+  function findDayIndexAtPoint(clientX: number, clientY: number): number | null {
+    if (typeof document === 'undefined' || !document.elementsFromPoint) {
+      return null;
+    }
+    const stack = document.elementsFromPoint(clientX, clientY);
+    for (const el of stack) {
+      const slotEl = el.closest('[data-week-day-index]') as HTMLElement | null;
+      if (slotEl) {
+        const parsed = Number(slotEl.dataset.weekDayIndex);
+        if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 6) {
+          return parsed;
+        }
+      }
+    }
+    return null;
+  }
+
+  function handleHandlePointerDown(e: ReactPointerEvent<HTMLButtonElement>, dayIndex: number) {
+    if (busy) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragSourceRef.current = dayIndex;
+    dragTargetRef.current = dayIndex;
+    setDraggingDayIndex(dayIndex);
+    setDragOverDayIndex(dayIndex);
+    setEditingDay(null);
+    setSelectedSwapDay(null);
+  }
+
+  function handleHandlePointerMove(e: ReactPointerEvent<HTMLButtonElement>) {
+    if (dragSourceRef.current === null) return;
+    const hit = findDayIndexAtPoint(e.clientX, e.clientY);
+    if (hit !== null && hit !== dragTargetRef.current) {
+      dragTargetRef.current = hit;
+      setDragOverDayIndex(hit);
+    }
+  }
+
+  async function handleHandlePointerUp(e: ReactPointerEvent<HTMLButtonElement>) {
+    if (dragSourceRef.current === null) return;
+    const source = dragSourceRef.current;
+    const target = findDayIndexAtPoint(e.clientX, e.clientY) ?? dragTargetRef.current;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragSourceRef.current = null;
+    dragTargetRef.current = null;
+    setDraggingDayIndex(null);
+    setDragOverDayIndex(null);
+
+    if (target !== null && target !== source) {
+      setBusy(true);
+      try {
+        await onSwapDays(source, target);
+      } finally {
+        setBusy(false);
+      }
+    }
+  }
+
+  function handleHandlePointerCancel() {
+    dragSourceRef.current = null;
+    dragTargetRef.current = null;
+    setDraggingDayIndex(null);
+    setDragOverDayIndex(null);
+  }
 
   async function handleTapDay(day: ScheduleDaySlot) {
     if (selectedSwapDay !== null) {
@@ -133,9 +205,11 @@ export function WeekPlanner({
       <SectionHeader
         title="Semaine interactive"
         subtitle={
-          selectedSwapDay !== null
-            ? `Choisis le jour à échanger avec ${schedule.days[selectedSwapDay]?.dayLabel ?? ''}`
-            : 'Touche un jour pour échanger, marquer Escalade ou Indispo.'
+          draggingDayIndex !== null
+            ? `Relâche sur un jour pour échanger ${schedule.days[draggingDayIndex]?.dayLabel ?? ''}${dragOverDayIndex !== null && dragOverDayIndex !== draggingDayIndex ? ` ↔ ${schedule.days[dragOverDayIndex]?.dayLabel ?? ''}` : ''}`
+            : selectedSwapDay !== null
+              ? `Choisis le jour à échanger avec ${schedule.days[selectedSwapDay]?.dayLabel ?? ''}`
+              : 'Glisse la poignée à gauche pour réorganiser, ou touche un jour.'
         }
         action={
           <Button
@@ -149,6 +223,26 @@ export function WeekPlanner({
           </Button>
         }
       />
+
+      {draggingDayIndex !== null ? (
+        <div
+          id="week-planner-drag-banner"
+          className="mb-3 flex items-center justify-center gap-2 rounded-2xl border px-3 py-2 text-xs font-extrabold"
+          style={{
+            backgroundColor: 'var(--accent-soft)',
+            borderColor: 'var(--accent)',
+            color: 'var(--accent)',
+          }}
+        >
+          <ArrowLeftRight size={14} />
+          <span>
+            Déplacement : {schedule.days[draggingDayIndex]?.dayLabel}
+            {dragOverDayIndex !== null && dragOverDayIndex !== draggingDayIndex
+              ? ` ↔ ${schedule.days[dragOverDayIndex]?.dayLabel}`
+              : ' → glisse vers un autre jour'}
+          </span>
+        </div>
+      ) : null}
 
       {liveWarnings.length > 0 ? (
         <div
@@ -187,66 +281,104 @@ export function WeekPlanner({
           const isSwapSource = selectedSwapDay === day.dayIndex;
           const isEditing = editingDay?.dayIndex === day.dayIndex;
           const isSwapTarget = selectedSwapDay !== null && !isSwapSource;
+          const isDraggingSource = draggingDayIndex === day.dayIndex;
+          const isDropTarget =
+            draggingDayIndex !== null &&
+            dragOverDayIndex === day.dayIndex &&
+            draggingDayIndex !== day.dayIndex;
 
           return (
-            <div key={day.dayIndex}>
-              <button
-                id={`week-day-btn-${day.dayIndex}`}
-                type="button"
-                disabled={busy}
-                onClick={() => void handleTapDay(day)}
-                className="flex min-h-[60px] w-full items-center gap-3 rounded-2xl border px-3 py-2.5 text-left transition-colors"
+            <div key={day.dayIndex} data-week-day-index={day.dayIndex}>
+              <div
+                className="flex min-h-[62px] w-full items-center rounded-2xl border transition-all duration-150"
                 style={{
-                  backgroundColor: isSwapSource
+                  opacity: isDraggingSource ? 0.55 : 1,
+                  transform: isDropTarget ? 'scale(1.015)' : isDraggingSource ? 'scale(0.985)' : 'none',
+                  backgroundColor: isDropTarget
                     ? 'var(--accent-soft)'
-                    : isEditing
-                      ? 'var(--surface-elevated)'
-                      : 'var(--surface-muted)',
-                  borderColor: isSwapSource
-                    ? 'var(--accent)'
-                    : isSwapTarget
-                      ? 'var(--skill)'
+                    : isSwapSource
+                      ? 'var(--accent-soft)'
                       : isEditing
-                        ? 'var(--border-strong)'
-                        : 'var(--border)',
+                        ? 'var(--surface-elevated)'
+                        : 'var(--surface-muted)',
+                  borderColor: isDropTarget
+                    ? 'var(--accent)'
+                    : isSwapSource
+                      ? 'var(--accent)'
+                      : isSwapTarget
+                        ? 'var(--skill)'
+                        : isEditing
+                          ? 'var(--border-strong)'
+                          : 'var(--border)',
+                  borderStyle: isDropTarget ? 'dashed' : 'solid',
                 }}
               >
-                <div
-                  className="font-mono-num flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xs font-extrabold"
-                  style={{
-                    backgroundColor: 'var(--surface)',
-                    color: day.unavailable ? 'var(--muted)' : meta.colorVar,
-                  }}
+                <button
+                  id={`week-day-drag-${day.dayIndex}`}
+                  type="button"
+                  aria-label={`Glisser ${day.dayLabel} pour réorganiser`}
+                  onPointerDown={(e) => handleHandlePointerDown(e, day.dayIndex)}
+                  onPointerMove={handleHandlePointerMove}
+                  onPointerUp={(e) => void handleHandlePointerUp(e)}
+                  onPointerCancel={handleHandlePointerCancel}
+                  className="flex h-[58px] w-11 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
+                  style={{ color: 'var(--muted)' }}
                 >
-                  {day.dayLabel}
-                </div>
+                  <GripVertical size={18} />
+                </button>
 
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className="text-sm font-extrabold"
-                      style={{
-                        color: day.unavailable ? 'var(--muted)' : 'var(--ink)',
-                      }}
-                    >
-                      {day.unavailable ? 'Indisponible' : meta.label}
-                    </span>
-                    {day.lockedByUser ? (
-                      <Lock size={12} style={{ color: 'var(--muted)' }} aria-label="Verrouillé" />
-                    ) : null}
-                    {day.sessionType === 'bonus_6' && day.bonusModule ? (
-                      <Badge tone="ok">Mod. {day.bonusModule.charAt(0)}</Badge>
-                    ) : null}
+                <button
+                  id={`week-day-btn-${day.dayIndex}`}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleTapDay(day)}
+                  className="flex min-h-[58px] min-w-0 flex-1 items-center gap-3 py-2.5 pr-3 text-left"
+                >
+                  <div
+                    className="font-mono-num flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xs font-extrabold"
+                    style={{
+                      backgroundColor: 'var(--surface)',
+                      color: day.unavailable ? 'var(--muted)' : meta.colorVar,
+                    }}
+                  >
+                    {day.dayLabel}
                   </div>
-                  <p className="mt-0.5 truncate text-[11px]" style={{ color: 'var(--muted)' }}>
-                    {isSwapTarget ? 'Touche ici pour échanger les deux jours' : day.rationale}
-                  </p>
-                </div>
 
-                {isSwapTarget ? (
-                  <ArrowLeftRight size={17} style={{ color: 'var(--skill)' }} className="shrink-0" />
-                ) : null}
-              </button>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className="text-sm font-extrabold"
+                        style={{
+                          color: day.unavailable ? 'var(--muted)' : 'var(--ink)',
+                        }}
+                      >
+                        {day.unavailable ? 'Indisponible' : meta.label}
+                      </span>
+                      {day.lockedByUser ? (
+                        <Lock size={12} style={{ color: 'var(--muted)' }} aria-label="Verrouillé" />
+                      ) : null}
+                      {day.sessionType === 'bonus_6' && day.bonusModule ? (
+                        <Badge tone="ok">Mod. {day.bonusModule.charAt(0)}</Badge>
+                      ) : null}
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+                      {isDropTarget
+                        ? `Relâche pour échanger avec ${schedule.days[draggingDayIndex]?.dayLabel}`
+                        : isSwapTarget
+                          ? 'Touche ici pour échanger les deux jours'
+                          : day.rationale}
+                    </p>
+                  </div>
+
+                  {isSwapTarget || isDropTarget ? (
+                    <ArrowLeftRight
+                      size={17}
+                      style={{ color: isDropTarget ? 'var(--accent)' : 'var(--skill)' }}
+                      className="shrink-0"
+                    />
+                  ) : null}
+                </button>
+              </div>
 
               {isEditing && selectedSwapDay === null ? (
                 <div

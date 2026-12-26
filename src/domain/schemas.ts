@@ -312,9 +312,71 @@ export const PlannedExerciseBlockSchema = z.object({
   substitutedReason: z.string().max(160).optional(),
   lastSessionSummary: z.string().max(160).optional(),
   progressionCue: z.string().max(220),
+  circuitGroupId: z.string().max(80).optional(),
+  circuitLabel: z.string().max(80).optional(),
+  circuitRounds: z.number().int().min(1).max(6).optional(),
+  circuitMode: z.enum(['rounds', 'interval_30_10']).optional(),
+  circuitWorkSec: z.number().int().min(10).max(180).optional(),
+  circuitRestSec: z.number().int().min(5).max(300).optional(),
   sets: z.array(WorkoutSetSchema).min(1).max(12),
 });
 export type PlannedExerciseBlock = z.infer<typeof PlannedExerciseBlockSchema>;
+
+export const AbsFinisherModeSchema = z.enum(['none', 'feeling', 'circuit_30_10']);
+export type AbsFinisherMode = z.infer<typeof AbsFinisherModeSchema>;
+
+export const WorkoutTemplateCategorySchema = z.enum([
+  'main',
+  'abs',
+  'skill',
+  'bonus',
+  'explore',
+  'custom',
+]);
+export type WorkoutTemplateCategory = z.infer<typeof WorkoutTemplateCategorySchema>;
+
+export const WorkoutTemplateBlockSchema = z.object({
+  exerciseId: z.string().min(1).max(120),
+  section: z.enum(['warmup', 'handstand_fresh', 'main', 'bonus_fl', 'accessory_core_prehab']),
+  sets: z.number().int().min(1).max(8),
+  repsOrSec: z.number().int().min(1).max(300),
+  restSec: z.number().int().min(0).max(360),
+  circuitGroupId: z.string().max(80).optional(),
+  circuitLabel: z.string().max(80).optional(),
+  circuitRounds: z.number().int().min(1).max(6).optional(),
+  circuitMode: z.enum(['rounds', 'interval_30_10']).optional(),
+  circuitWorkSec: z.number().int().min(10).max(180).optional(),
+  circuitRestSec: z.number().int().min(5).max(300).optional(),
+  cue: z.string().max(180).optional(),
+});
+export type WorkoutTemplateBlock = z.infer<typeof WorkoutTemplateBlockSchema>;
+
+export const WorkoutTemplateSchema = z.object({
+  id: z.string().min(1).max(120),
+  name: z.string().min(1).max(100),
+  shortName: z.string().min(1).max(40),
+  category: WorkoutTemplateCategorySchema,
+  baseSessionType: z.enum([
+    'pull_force_mu',
+    'push_1_planche_hspu',
+    'push_2_planche_dips',
+    'bonus_6',
+  ]),
+  description: z.string().max(240),
+  durationMin: z.number().int().min(10).max(180),
+  isDefault: z.boolean(),
+  blocks: z.array(WorkoutTemplateBlockSchema).min(1).max(16),
+  updatedAt: z.string().min(1).max(40),
+});
+export type WorkoutTemplate = z.infer<typeof WorkoutTemplateSchema>;
+
+export const TrainingManagerConfigSchema = z.object({
+  ownerId: z.string().min(1).max(128),
+  activeExerciseIds: z.array(z.string().min(1).max(120)).min(1).max(120),
+  templates: z.array(WorkoutTemplateSchema).min(1).max(20),
+  updatedAt: z.string().min(1).max(40),
+});
+export type TrainingManagerConfig = z.infer<typeof TrainingManagerConfigSchema>;
 
 export const WorkoutSessionSchema = z.object({
   id: z.string().min(1).max(120),

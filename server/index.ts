@@ -3,7 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Request, type Response } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import { UserAiConfigSchema } from '../src/domain/schemas.js';
+import {
+  TrainingManagerConfigSchema,
+  UserAiConfigSchema,
+} from '../src/domain/schemas.js';
 import {
   AnalyzeVideoRequestSchema,
   CoachChatRequestSchema,
@@ -28,7 +31,7 @@ app.use((_req, res, next) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   next();
 });
-app.use(express.json({ limit: '15mb' }));
+app.use(express.json({ limit: '25mb' }));
 
 interface ResolvedApiKey {
   apiKey: string;
@@ -97,7 +100,12 @@ function formatUpstreamError(error: unknown): {
 } {
   const raw = error instanceof Error ? error.message : String(error);
   const lower = raw.toLowerCase();
-  if (lower.includes('401') || lower.includes('unauthenticated') || lower.includes('api key not valid') || lower.includes('invalid')) {
+  if (
+    lower.includes('401') ||
+    lower.includes('unauthenticated') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key')
+  ) {
     return {
       status: 401,
       message:
@@ -109,6 +117,25 @@ function formatUpstreamError(error: unknown): {
       status: 429,
       message:
         'Limite temporaire du service d’analyse atteinte. Patiente quelques instants avant de relancer.',
+    };
+  }
+  if (
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('deadline') ||
+    lower.includes('aborted')
+  ) {
+    return {
+      status: 504,
+      message:
+        'L’analyse IA a dépassé le délai autorisé. Essaie un clip légèrement plus court ou relance.',
+    };
+  }
+  if (lower.includes('fetch failed') || lower.includes('econnreset') || lower.includes('network')) {
+    return {
+      status: 502,
+      message:
+        'Connexion temporairement interrompue avec le service d’analyse. Réessaie dans quelques secondes.',
     };
   }
   return {
@@ -184,109 +211,63 @@ app.post('/api/ai/save-key', async (req: Request, res: Response) => {
   }
 });
 
-const ONE_TIME_SESSION_RESET_KEY = 'sessionHistoryResetV1';
-
-async function deleteOwnerCollectionDocs(
-  collectionName: string,
-  uid: string,
-): Promise<number> {
-  const snap = await adminDb
-    .collection(collectionName)
-    .where('ownerId', '==', uid)
-    .get();
-  if (snap.empty) {
-    return 0;
-  }
-  const CHUNK_SIZE = 400;
-  for (let i = 0; i < snap.docs.length; i += CHUNK_SIZE) {
-    const batch = adminDb.batch();
-    const slice = snap.docs.slice(i, i + CHUNK_SIZE);
-    for (const d of slice) {
-      batch.delete(d.ref);
-    }
-    await batch.commit();
-  }
-  return snap.size;
-}
-
+// One-time historical reset already executed; strictly non-destructive going forward.
 app.post('/api/account/apply-migrations', async (req: Request, res: Response) => {
   const decoded = await requireAuth(req, res);
   if (!decoded) {
     return;
   }
+  res.json({ ok: true, applied: false });
+});
 
-  const uid = decoded.uid;
-  const nowIso = new Date().toISOString();
-  const migrationRef = adminDb.collection('user_migrations').doc(uid);
-
-  let shouldRun = false;
-  try {
-    shouldRun = await adminDb.runTransaction(async (tx) => {
-      const snap = await tx.get(migrationRef);
-      if (snap.exists && snap.data()?.[ONE_TIME_SESSION_RESET_KEY] === true) {
-        return false;
-      }
-      tx.set(
-        migrationRef,
-        {
-          ownerId: uid,
-          [ONE_TIME_SESSION_RESET_KEY]: true,
-          appliedAt: nowIso,
-        },
-        { merge: true },
-      );
-      return true;
-    });
-  } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    console.warn('Failed to claim one-time migration:', msg);
-    res.status(500).json({
-      error: 'Impossible d’appliquer la mise à jour du compte pour le moment.',
-    });
+app.get('/api/account/training-config', async (req: Request, res: Response) => {
+  const decoded = await requireAuth(req, res);
+  if (!decoded) {
     return;
   }
-
-  if (!shouldRun) {
-    res.json({ ok: true, applied: false });
-    return;
-  }
-
   try {
-    const [workoutSessions, climbingLogs, tendonCheckins] = await Promise.all([
-      deleteOwnerCollectionDocs('workout_sessions', uid),
-      deleteOwnerCollectionDocs('climbing_logs', uid),
-      deleteOwnerCollectionDocs('tendon_checkins', uid),
-    ]);
-
-    const profileRef = adminDb.collection('athlete_profiles').doc(uid);
-    const profileSnap = await profileRef.get();
-    if (profileSnap.exists) {
-      await profileRef.update({
-        weeksSinceDeload: 0,
-        deloadActive: false,
-        deloadSnoozedWeeks: 0,
-        updatedAt: nowIso,
-      });
+    const snap = await adminDb.collection('user_training_configs').doc(decoded.uid).get();
+    if (!snap.exists) {
+      res.json({ configured: false, config: null });
+      return;
     }
-
-    res.json({
-      ok: true,
-      applied: true,
-      deleted: {
-        workoutSessions,
-        climbingLogs,
-        tendonCheckins,
-      },
-    });
+    const parsed = TrainingManagerConfigSchema.safeParse(snap.data());
+    if (!parsed.success) {
+      res.json({ configured: false, config: null });
+      return;
+    }
+    res.json({ configured: true, config: parsed.data });
   } catch (error: unknown) {
-    await migrationRef
-      .set({ [ONE_TIME_SESSION_RESET_KEY]: false }, { merge: true })
-      .catch(() => {});
     const msg = error instanceof Error ? error.message : String(error);
-    console.warn('One-time session reset migration failed:', msg);
-    res.status(500).json({
-      error: 'Impossible d’appliquer la mise à jour du compte pour le moment.',
+    console.warn('Unable to read user_training_configs:', msg);
+    res.status(500).json({ error: 'Impossible de charger ta configuration de séances.' });
+  }
+});
+
+app.put('/api/account/training-config', async (req: Request, res: Response) => {
+  const decoded = await requireAuth(req, res);
+  if (!decoded) {
+    return;
+  }
+  const parsed = TrainingManagerConfigSchema.safeParse({
+    ...(typeof req.body === 'object' && req.body !== null ? req.body : {}),
+    ownerId: decoded.uid,
+    updatedAt: new Date().toISOString(),
+  });
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Configuration de séances invalide.',
+      details: parsed.error.issues.slice(0, 3),
     });
+    return;
+  }
+  try {
+    await adminDb.collection('user_training_configs').doc(decoded.uid).set(parsed.data);
+    res.json({ ok: true, config: parsed.data });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error('Failed to persist user_training_configs:', msg);
+    res.status(500).json({ error: 'Impossible d’enregistrer ta configuration de séances.' });
   }
 });
 
