@@ -16,6 +16,10 @@ test-results/
 tests/
 docs/
 config/
+AGENTS.md
+firebase/.firebaserc
+firebase/firebase-blueprint.json
+firebase/firestore.rules
 *.map
 *.d.ts
 *.tsbuildinfo

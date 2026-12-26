@@ -8,11 +8,11 @@
   },
   "scripts": {
     "dev": "vite --config config/vite.config.ts",
-    "dev:server": "tsc -p config/tsconfig.server.json && node server.js",
+    "dev:server": "tsc -p config/tsconfig.server.json && node dist-server/server/index.js",
     "build": "tsc -p tsconfig.json --noEmit && tsc -p config/tsconfig.server.json && vite build --config config/vite.config.ts",
-    "start": "node server.js",
+    "start": "node dist-server/server/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p config/tsconfig.server.json --noEmit",
-    "lint": "eslint -c config/eslint.config.js src server tests firestore.rules",
+    "lint": "eslint -c config/eslint.config.js src server tests firebase/firestore.rules",
     "test": "vitest run --config config/vitest.config.ts",
     "test:e2e": "playwright test -c config/playwright.config.ts"
   },

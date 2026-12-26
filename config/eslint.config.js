@@ -25,7 +25,7 @@ export default [
     },
   },
   {
-    files: ['firestore.rules'],
+    files: ['firebase/firestore.rules'],
     ...firebaseRulesPlugin.configs['flat/recommended'],
   },
 ];

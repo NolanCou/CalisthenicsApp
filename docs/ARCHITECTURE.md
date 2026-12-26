@@ -1,46 +1,128 @@
-# Architecture technique
+# Architecture & axes de développement
 
-Ce document résume les choix d'architecture pensés pour garder l'application **limpide, strictement typée, testable et maintenable par des agents IA**.
+Ce document présente l'architecture globale d'**Apex Calisthenics**, les choix techniques structurants et les méthodes mises en œuvre pour combiner programmation sportive déterministe, expérience mobile hors-ligne et assistance vidéo multimodale.
 
-## 1. Vue d'ensemble des couches
+---
+
+## 1. Objectifs & principes directeurs
+
+- **Séparation domaine / infrastructure** : toute la logique métier (progression, planification, autorégulation, substitutions, statistiques) réside dans des fonctions pures en TypeScript (`src/domain/`), sans aucune dépendance à React, au DOM, à Firebase ou à Express.
+- **Contrats de données uniques** : les structures échangées entre l'interface, Firestore, l'export/import JSON, l'API REST et les sorties IA sont toutes validées par des schémas **Zod** centralisés dans `src/domain/schemas.ts`.
+- **Conception *offline-first* & terrain** : l'application est pensée pour un usage mobile en salle ou en extérieur (réseau intermittent, mains magnésiées, plein soleil), avec persistance locale des données métier et stockage local des vidéos récentes.
+- **Sécurité par isolation** : aucune clé API d'IA ne transite par le client ni dans le dépôt Git. L'accès aux données utilisateur est strictement cloisonné par propriétaire (`ownerId`) côté règles de base de données et vérifié côté serveur via jeton d'identité.
+
+---
+
+## 2. Architecture globale & flux de données
 
 ```text
-UI Mobile-First (React 19 + Vite + Recharts)
-        │
-        ├── src/domain/        ← Moteur métier 100 % pur (zéro dépendance React/Firebase/Node)
-        ├── src/data/          ← Catalogue statique (55 exercices) & presets matériel
-        ├── src/lib/           ← État synchronisé, audio/Wake Lock, extraction & coffre vidéo local
-        │
-        ▼
-Serveur Express Node.js 22 (server/index.ts -> dist-server/)
-        ├── /api/health
-        ├── /api/ai/key-status, /api/ai/save-key     (vérification Bearer ID token + coffre privé)
-        ├── /api/ai/analyze-video                    (analyse Rep Clean sur images clés)
-        ├── /api/ai/compare-form                     (comparaison Avant / Après de 2 clips)
-        ├── /api/ai/coach-chat                       (propositions structurées + diff)
-        └── /api/ai/cycle-review                     (bilan 4–5 semaines)
+┌─────────────────────────────────────────────────────────────────────┐
+│ Client PWA Mobile-First (React 19 · Vite · Tailwind · Recharts)     │
+│ 4 onglets : Entraînement · Setup · Progrès · Coach IA               │
+│ Service Worker (shell offline) · Web Audio API · Screen Wake Lock   │
+└───────────────┬─────────────────────────────────┬───────────────────┘
+                │                                 │
+┌───────────────▼──────────────────┐   ┌──────────▼───────────────────┐
+│ Moteur métier pur (src/domain/)  │   │ Couche locale & sync         │
+│ 11 modules zéro dépendance       │   │ (src/lib/)                   │
+│ + catalogue statique (src/data/) │   │ • Firestore persistentCache  │
+│   70 exercices & profils matos   │   │ • Extraction frames <canvas> │
+└──────────────────────────────────┘   │ • Coffre IndexedDB (15 clips)│
+                                       └──────────┬───────────────────┘
+                                                  │ HTTPS + Bearer ID Token
+┌─────────────────────────────────────────────────▼───────────────────┐
+│ Backend Express — Node.js 22 (server/ -> dist-server/)              │
+│ • Distribution statique du bundle client (dist/)                    │
+│ • Vérification Bearer ID Token via firebase-admin                   │
+│ • Routes : /api/health, /api/account/training-config, /api/ai/*     │
+│ • Client @google/genai (AI Studio & Vertex Express)                 │
+└─────────────────────────────────────────────────┬───────────────────┘
+                                                  │
+                                       ┌──────────▼───────────────────┐
+                                       │ Google Cloud / Firebase      │
+                                       │ • Cloud Run (service unique) │
+                                       │ • Auth Google + Firestore    │
+                                       │ • Coffre privé user_ai_configs│
+                                       └──────────────────────────────┘
 ```
 
-## 2. Dossiers à la racine (épurés)
+Le client et le serveur sont livrés sur un **service Cloud Run unique** : Express sert à la fois les fichiers statiques générés par Vite (`dist/`) et les endpoints d'API (`/api/*`), ce qui simplifie le routage, la configuration CORS et l'exploitation.
 
-- **`config/`** : toute la configuration d'outillage (`vite.config.ts`, `vitest.config.ts`, `playwright.config.ts`, `eslint.config.js`, `tsconfig.server.json`).
-- **`docs/`** : documentation utilisateur, guide d'installation et architecture.
-- **`public/`** : `manifest.json`, `sw.js`, icônes PWA (`180`, `192`, `512`).
-- **`src/domain/`** :
-  - `schemas.ts` — Contrats Zod uniques partagés client / serveur / IA / import-export JSON.
-  - `seed-defaults.ts` — Profil athlète vérifié, 5 objectifs (*Réalistes / Stretch*), planning de base.
-  - `calculators.ts` — Décomposition disques `2,5 kg`, warm-ups auto, e1RM strict, `% PDC`.
-  - `progression.ts` — Double progression `2,5 kg`, validation `Clean` + `RPE ≤ 8,5`, pause auto sur plateau.
-  - `autoregulation.ts` — Check-in 10 s, impact bloc dévers, feux tendineux 4 semaines, deload 5–6 semaines.
-  - `substitution.ts` — Résolution selon matériel / Mode Vacances / Favoris / Exclus / Swaps.
-  - `scheduler.ts` — Planificateur 7 jours sous contraintes + **`replanWeekAfterDayOverride`** (changement de séance en 1 tap + rééquilibrage des jours restants).
-  - `workout-generator.ts` — Générateur complet + **`applyExpressModeToSession`** (mode 35–45 min).
-  - `stats.ts` — Agrégateur des **statistiques cumulées & fun** (heures, séances, tonnage, temps isométrique, taux Clean, équivalents ludiques, badges).
-- **`src/lib/form-video-vault.ts`** : stockage IndexedDB local des 15 clips vidéo récents (blob + miniatures + score/verdict) pour le comparateur ralenti `0.25×` / `0.5×` / `1×` sans surcoût cloud ni limite de taille serveur.
-- **`tests/`** : suite Vitest (`tests/unit/domain.test.ts`) + Playwright mobile 393×852 (`tests/e2e/mobile-pwa.spec.ts`).
+---
 
-## 3. Sécurité & invariants
+## 3. Grands axes de développement & méthodes pratiques
 
-- **Secrets isolés** : aucune clé API côté client ni dans Git. Le serveur lit la clé depuis `user_ai_configs/{uid}` (inaccessible directement côté client via `firestore.rules`) ou `process.env.GEMINI_API_KEY` en dev local.
-- **Isolation utilisateur** : toutes les collections métier sont filtrées par `ownerId == request.auth.uid` avec règles `firestore.rules` validées par ESLint et auditées.
-- **Domaine pur** : aucune dépendance React, DOM ou Firebase dans `src/domain/`.
+### 3.1. Moteur métier pur & algorithmique d'entraînement (`src/domain/`)
+
+Le cœur fonctionnel repose sur 11 modules déterministes et testables isolément :
+
+- **Planification sous contraintes (`scheduler.ts`)** : répartition automatique de la semaine sur 7 jours en respectant la récupération entre séances lourdes (espacement des gros blocs Push, évitement d'un Pull lourd après une séance de bloc en dévers, jours de repos complets). La fonction `replanWeekAfterDayOverride` recalcule dynamiquement le reste de la semaine lorsqu'une séance est déplacée ou remplacée manuellement.
+- **Double progression & calculs de charge (`progression.ts`, `calculators.ts`)** : progression calibrée sur des paliers réels de `2,5 kg` (pas de micro-disques). La montée de charge exige une validation stricte `Rep Clean` sur toutes les séries avec `RPE ≤ 8,5`. En cas de plateau, un palier intermédiaire tempo/pause est introduit automatiquement. Le module de calcul gère également les gammes d'échauffement progressives, la décomposition visuelle des disques, l'estimation d'e1RM strict et la force relative (`% PDC`).
+- **Autorégulation & prévention tendineuse (`autoregulation.ts`)** : croisement du check-in pré-séance (énergie + 4 zones articulaires) et du dernier retour d'escalade pour ajuster la séance (*Full Send / Standard / Protection*). Un suivi visuel sur 4 semaines (*Tendon Traffic Light*) signale toute zone sollicitée de façon prolongée et pilote les semaines de décharge (*deload*).
+- **Templates, circuits & *Focus Pool* (`templates.ts`, `substitution.ts`, `workout-generator.ts`)** : génération des séances à partir de modèles configurables (blocs classiques, circuits par tours, intervalles `30s / 10s`) avec adaptation automatique selon le profil matériel actif (dont *Mode Vacances*) et priorité aux exercices du *Focus Pool* (32 exercices actifs sur 70 par défaut) afin de concentrer la progression sur un noyau maîtrisé.
+
+### 3.2. Typage strict & contrats partagés (`src/domain/schemas.ts`)
+
+- TypeScript est configuré en mode `strict: true` côté client comme côté serveur, avec interdiction explicite de `any` appliquée par ESLint.
+- Les schémas Zod servent de source de vérité unique entre la sérialisation Firestore, la validation des imports/exports JSON, le contrôle des payloads Express et le typage des réponses structurées retournées par l'IA (*Structured Outputs*).
+
+### 3.3. Pipeline vidéo multimodal adaptatif & approche *Human-in-the-Loop*
+
+Analyser directement des vidéos `.MOV` iPhone côté serveur pose des contraintes fortes de taille de requête, de latence et de coûts de stockage. L'architecture contourne ces limites par un découpage client/serveur :
+
+1. **Extraction locale adaptative** (`src/lib/video-keyframes.ts` & `computeAdaptiveVideoFramePlan`) : le navigateur lit la durée du clip et extrait automatiquement entre **10 et 36 images clés JPEG** (résolution et compression adaptées) via `<canvas>`, sans envoyer la vidéo brute vers le serveur.
+2. **Coffre vidéo local** (`src/lib/form-video-vault.ts`) : les 15 clips les plus récents sont conservés localement dans **IndexedDB** (blob, miniatures, score et verdict) pour alimenter un comparateur visuel côte à côte au ralenti (`0,25×`, `0,5×`, `1×`) utilisable même hors réseau.
+3. **Résilience serveur** (`server/ai-coach.ts`) : routage automatique entre clé AI Studio et Vertex AI Express (`AQ.*`), priorité aux modèles vision rapides, timeout borné par tentative (`28 s`), repli multi-modèles en cas d'erreur transitoire (`500/502/504`, timeout ou erreur réseau) et normalisation tolérante des réponses JSON avant validation Zod stricte. Le juge technique s'appuie sur la checklist de l'exercice et référence les timestamps précis des images analysées.
+4. **Validation *Human-in-the-Loop*** : toute proposition d'adaptation issue du coach conversationnel ou du bilan de cycle est restituée sous forme de **diff structuré** soumis à validation explicite (`Appliquer / Annuler`).
+
+### 3.4. Persistance hybride, mode hors-ligne & sécurité
+
+- **Authentification & vérification serveur** : connexion Google côté client via `signInWithPopup` et vérification systématique du jeton `Bearer ID Token` via `firebase-admin` sur chaque route protégée de l'API.
+- **Isolation déclarative** : les règles `firebase/firestore.rules` limitent strictement la lecture et l'écriture des collections métier au propriétaire (`ownerId == request.auth.uid`). Elles sont contrôlées automatiquement par ESLint (`@firebase/eslint-plugin-security-rules`).
+- **Isolation des secrets** : la clé API d'IA est conservée dans une collection inaccessible directement côté client (`user_ai_configs`), lue uniquement par le serveur (ou via `GEMINI_API_KEY` en développement local).
+- **Continuité hors-ligne** : combinaison d'un Service Worker mettant en cache le shell applicatif, du cache persistant multi-onglets de Firestore et d'un export/import JSON complet validé par Zod.
+
+### 3.5. Ergonomie mobile-first & contraintes terrain
+
+- Interface conçue pour la navigation au pouce (cibles tactiles ≥ `48 px`, gestion des *safe areas* iOS `viewport-fit=cover`, navigation inférieure à 4 onglets).
+- Double thème **Sombre sportif** et **Clair plein soleil** géré par variables CSS pour préserver la lisibilité en extérieur.
+- Bibliothèque intégrée de **schémas SVG vectoriels en 2 temps** (mouvements de force, échauffements articulaires, préhab et exercices d'abdominaux), légère et nette sur tout écran Retina.
+- Chronos intégrés (repos, maintien isométrique et intervalle `30s / 10s`) combinant **Web Audio API** (débloquée au premier tap pour compatibilité iOS) et **Screen Wake Lock** pour éviter la mise en veille pendant l'effort.
+
+### 3.6. Stratégie de tests, CI & déploiement
+
+La fiabilité du dépôt repose sur une pyramide de vérifications exécutées localement et en intégration continue (`.github/workflows/ci.yml`) :
+
+| Niveau | Outil | Périmètre |
+| --- | --- | --- |
+| Analyse statique | `tsc` (client + serveur) & ESLint | Typage strict, zéro `any`, audit des règles `firebase/firestore.rules` |
+| Tests unitaires | Vitest | **67 tests** couvrant le moteur métier pur (`src/domain/`) et le juge vidéo (`ai-judge.test.ts`) |
+| Tests E2E mobile | Playwright (`393×852`) | **4 scénarios** en viewport iPhone 15 Pro (navigation, gestionnaire, circuits, zéro overflow) |
+| Build & runtime | Vite + `tsc` serveur | Compilation `dist/` + `dist-server/` exécutée sur Node.js 22 (Cloud Run) |
+
+---
+
+## 4. Cartographie du dépôt
+
+| Dossier | Rôle |
+| --- | --- |
+| `src/domain/` | Moteur métier pur (schémas Zod, calculateurs, progression, autorégulation, planning, templates, stats) |
+| `src/data/` | Catalogue des 70 exercices standardisés (critères *Rep Clean*, démos, alternatives) et profils matériel |
+| `src/lib/` | SDK Firebase, store React synchronisé, export/import JSON, audio/Wake Lock, frames & coffre vidéo local |
+| `src/components/` | Composants modulaires regroupés par domaine (`workout`, `planning`, `analytics`, `coach`, `ui`) |
+| `src/pages/` | Les 4 vues principales (`WorkoutPage`, `SetupPage`, `ProgressPage`, `CoachPage`) |
+| `server/` | API Express, initialisation `firebase-admin` et orchestration `@google/genai` |
+| `firebase/` | Configuration Web Firebase, schéma logique Firestore, règles de sécurité et alias de projet |
+| `config/` | Fichiers d'outillage centralisés (Vite, Vitest, Playwright, ESLint, TS serveur, `.env.example`) |
+| `public/` | Manifest PWA, Service Worker et icônes d'installation mobile |
+| `tests/` | Suites unitaires (`tests/unit/`) et bout-en-bout mobile (`tests/e2e/`) |
+| `docs/` | Architecture, guide d'utilisation et documentation d'installation / déploiement |
+
+---
+
+## 5. Pistes d'évolution
+
+- Intégration de métriques externes de récupération (sommeil, variabilité de fréquence cardiaque, suivi montre connectée).
+- Synchronisation chiffrée optionnelle des clips vidéo clés entre appareils.
+- Analyse comparative multi-cycles plus poussée (corrélation entre volume d'escalade en dévers, fatigue tendineuse et progression en traction lestée).
+- Extension du moteur de templates vers le partage et l'import de cycles d'entraînement complets.

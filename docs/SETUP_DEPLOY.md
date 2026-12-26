@@ -1,43 +1,45 @@
 # Installation, Clés API & Déploiement
 
-## 1. Mettre l'application en route (5 minutes)
+## 1. Mise en route sur mobile (PWA)
 
 ### Étape A — Installer la PWA sur iPhone
-1. Ouvre l'URL live de ton application dans **Safari** sur ton iPhone.
-2. Appuie sur **Partager** (icône carré + flèche) → **Sur l'écran d'accueil**.
-3. Valide **Ajouter** : l'icône **Apex** se lance ensuite en plein écran sans barre Safari, avec gestion des *safe areas*, chronos audio et maintien d'écran actif.
+1. Ouvrir l'URL de production dans **Safari** sur iPhone.
+2. Toucher **Partager** → **Sur l'écran d'accueil**.
+3. Valider **Ajouter** : l'icône **Apex** se lance en plein écran sans barre navigateur, avec gestion des *safe areas*, chronos audio et maintien d'écran actif.
 
-### Étape B — Te connecter et synchroniser
-1. Appuie sur **Se connecter avec Google** dans la bannière d'aperçu ou dans **Coach IA → Bilan & Réglages**.
-2. Tes séances, logs escalade, objectifs, PRs, check-ins et réglages sont automatiquement synchronisés entre PC et iPhone (et utilisables en mode dégradé sans réseau).
+### Étape B — Connexion & synchronisation
+1. Sélectionner **Se connecter avec Google** dans la bannière d'aperçu ou dans **Coach IA → Bilan & Réglages**.
+2. Les séances, logs d'escalade, objectifs, records, check-ins et réglages sont synchronisés entre ordinateur et téléphone, avec persistance locale pour les périodes hors réseau.
 
-### Étape C — Renseigner ta clé API Coach IA (une seule fois)
-Aucune clé secrète n'est stockée dans le dépôt GitHub ni dans les variables publiques du navigateur.
-1. Ouvre **Coach IA → Bilan & Réglages → Coffre privé**.
-2. Colle ta clé Gemini (**AI Studio `AIza...`** ou **Vertex AI Express `AQ....`**) puis appuie sur **Enregistrer**.
-3. La clé est enregistrée exclusivement dans ton espace privé et lue uniquement côté serveur pour :
-   - l'analyse vidéo `.MOV` / `.MP4` (images clés locales),
+### Étape C — Configuration de la clé API Coach IA
+Aucune clé secrète n'est stockée dans le dépôt Git ni exposée côté client.
+1. Ouvrir **Coach IA → Bilan & Réglages → Coffre privé**.
+2. Renseigner une clé Gemini (**AI Studio `AIza...`** ou **Vertex AI Express `AQ....`**) puis enregistrer.
+3. La clé est stockée dans la collection serveur `user_ai_configs` (inaccessible directement depuis le client via `firebase/firestore.rules`) et utilisée uniquement côté backend pour :
+   - l'analyse vidéo `.MOV` / `.MP4` (sur images clés extraites localement),
    - la comparaison vidéo Avant / Après,
    - le Coach Chat avec diff `Appliquer / Annuler`,
    - le bilan de fin de cycle.
 
-> **Modèle utilisé automatiquement côté serveur** : `gemini-3.5-flash-lite` (avec repli automatique vers `gemini-3.5-flash` / `gemini-flash-latest` et bascule automatique Express Mode si la clé l'exige).
+> **Routage modèle côté serveur** : `gemini-3.5-flash` en priorité pour la vision et les tâches courantes, avec repli automatique vers les modèles rapides secondaires (`gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-flash-latest`) et bascule automatique AI Studio / Vertex AI Express selon le préfixe de la clé.
 
-### Étape D — Notes sur les clips vidéo locaux
-Les fichiers vidéo bruts (`.MOV` / `.MP4`) utilisés dans **Progrès → Forme & Vidéos** sont conservés **localement sur ton appareil** (limite automatique aux 15 clips les plus récents) afin de rester ultra-rapide, gratuit et privé, même en salle sans réseau. Les scores, verdicts et synthèses d'analyse IA sont eux synchronisés avec ton compte.
+### Étape D — Stockage des clips vidéo locaux
+Les fichiers vidéo bruts (`.MOV` / `.MP4`) utilisés dans **Progrès → Forme** sont stockés **localement sur l'appareil** (IndexedDB, limite glissante des 15 clips les plus récents) afin d'éviter le transfert cloud de fichiers volumineux et de permettre la lecture hors réseau. Seuls les scores, verdicts et synthèses d'analyse sont synchronisés avec le compte.
 
 ---
 
-## 2. Développement local (PC)
+## 2. Développement local
 
 ```bash
-bun install            # ou npm install
-cp .env.example .env.local   # optionnel : GEMINI_API_KEY=... pour tester les routes IA en local
-npm run dev            # Frontend Vite sur http://localhost:5173 (proxy /api -> :8080)
-npm run dev:server     # Backend Node.js sur http://localhost:8080
+bun install                         # ou npm install
+cp config/.env.example .env.local   # optionnel : GEMINI_API_KEY=... pour tester les routes IA en local
+npm run dev                         # Frontend Vite sur http://localhost:5173 (proxy /api -> :8080)
+npm run dev:server                  # Backend Express compilé sur http://localhost:8080
 ```
 
-### Vérifications obligatoires avant tout push
+La configuration Firebase Web est centralisée dans `firebase/firebase-applet-config.json` (identifiants publics Web uniquement, aucun secret backend).
+
+### Vérifications avant tout push
 ```bash
 npm run typecheck
 npm run lint
@@ -48,10 +50,11 @@ npm run test:e2e
 
 ---
 
-## 3. Intégration continue (GitHub Actions) & Redéploiement
+## 3. Intégration continue & déploiement (Cloud Run)
 
-- Le workflow [.github/workflows/ci.yml](../.github/workflows/ci.yml) exécute automatiquement `typecheck`, `lint`, `test` et `build` à chaque push/PR sur `main`.
-- Pour redéployer en production après un `npm run build` propre :
-  1. Passer en dépendances runtime uniquement : `rm -rf node_modules && bun install --production`.
-  2. Déployer la source précompilée via `gcloud alpha run deploy` (`--no-build --base-image=nodejs22 --run-upload`).
-  3. Réinstaller ensuite les dépendances de dev si besoin : `bun install`.
+- Le workflow [.github/workflows/ci.yml](../.github/workflows/ci.yml) exécute automatiquement `typecheck`, `lint`, `test` et `build` à chaque push ou pull request sur `main`.
+- Pour redéployer le service Cloud Run unique à partir du build local (`--no-build`) :
+  1. Compiler le client et le serveur : `npm run build`.
+  2. Installer uniquement les dépendances d'exécution : `rm -rf node_modules && bun install --production`.
+  3. Déployer la source précompilée via `gcloud alpha run deploy` (`--no-build --base-image=nodejs22 --run-upload`).
+  4. Vérifier `/api/health` (`200`) puis restaurer les dépendances de développement : `bun install`.

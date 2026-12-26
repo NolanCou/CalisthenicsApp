@@ -12,10 +12,10 @@ interface FirebaseAppletConfig {
 
 function loadFirebaseAppletConfig(): FirebaseAppletConfig {
   const compiledPath = fileURLToPath(
-    new URL('../../firebase-applet-config.json', import.meta.url),
+    new URL('../../firebase/firebase-applet-config.json', import.meta.url),
   );
   const sourcePath = fileURLToPath(
-    new URL('../firebase-applet-config.json', import.meta.url),
+    new URL('../firebase/firebase-applet-config.json', import.meta.url),
   );
   const configPath = existsSync(compiledPath) ? compiledPath : sourcePath;
   const raw = readFileSync(configPath, 'utf8');

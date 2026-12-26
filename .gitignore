@@ -3,7 +3,7 @@ dist/
 dist-server/
 .env
 .env.*
-!.env.example
+!config/.env.example
 playwright-report/
 test-results/
 coverage/

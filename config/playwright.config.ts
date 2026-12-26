@@ -26,7 +26,7 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: 'node server.js',
+    command: 'node dist-server/server/index.js',
     cwd: rootDir,
     url: 'http://localhost:8080/api/health',
     reuseExistingServer: true,

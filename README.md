@@ -1,57 +1,60 @@
-# Apex Calisthenics — Streetlifting · Calisthenics · Escalade PWA
+# Apex Calisthenics
 
-Application Web Progressive (PWA) mobile-first conçue pour piloter ton entraînement **Streetlifting**, **Calisthenics** (Planche, Handstand / HSPU, Muscle-Up, Front Lever contrôlé en Bonus #6) et **Escalade (bloc)** — sans rigidité inutile, avec statistiques cumulées, replanification dynamique et suivi vidéo de la forme.
+Application web progressive (PWA) mobile-first de suivi et de programmation pour le **Streetlifting**, le **Calisthenics** et l'**escalade de bloc**.
 
-## Documentation
+## Pourquoi ce projet
 
-| Guide | Contenu |
-| --- | --- |
-| [Guide d'utilisation](./docs/USER_GUIDE.md) | Routine quotidienne, séance modulable (changer la séance du jour, mode Express, ajout/suppression d'exercices), stats fun, suivi forme & comparateur vidéo Avant/Après |
-| [Installation & Déploiement](./docs/SETUP_DEPLOY.md) | Clés API (coffre privé), installation sur l'écran d'accueil iPhone, dev local, CI & mise en ligne |
-| [Architecture](./docs/ARCHITECTURE.md) | Arborescence complète, moteur métier pur, modèle de données, routes IA & stockage vidéo local |
-| [Guide Agents IA](./AGENTS.md) | Règles invariantes et playbooks pour faire évoluer le projet sans régression |
+Combiner du streetlifting lesté (paliers de disques de `2,5 kg`), des figures techniques (Planche, Handstand / HSPU, Muscle-Up, Front Lever) et de l'escalade de bloc crée des contraintes qu'un carnet de musculation classique gère mal : fatigue tendineuse croisée entre les séances, validation stricte de l'amplitude, matériel variable selon le lieu et besoin de réorganiser la semaine sans perdre le fil.
 
-## Points forts
+**Apex Calisthenics** est un projet personnel développé en autonomie pour disposer d'un outil léger, rapide et directement utilisable sur iPhone à la salle, au parc ou en déplacement.
 
-- **Gestionnaire de séances & Pool actif (Focus)** : 10 séances types fidèles à ta routine (avec vrais **circuits visuels** et tours répétés), modifiables librement tout en conservant l'adaptation automatique. Seuls **32 exercices** sont actifs par défaut pour te concentrer et progresser dessus ; les 38 autres restent en réserve, activables en 1 tap.
-- **Compléments Abdos & Lancement libre** : ajoute un complément **Au feeling** (L-Sit, Dragon Flag, L-Sit barre/parallèles) ou **Circuit 30s / 10s** (7 stations dans ton ordre exact + chrono plein écran) en fin de séance ou après l'escalade. Lance librement n'importe quelle catégorie (Abdos, Front Lever, Équilibre au sol, Exploration/Test…).
-- **100 % modulable, zéro blocage** : **glisse-dépose (drag & drop)** les jours de la semaine pour réorganiser ton planning, change la séance du jour en 1 tap, active le mode **Express 35 min** ou adapte tout au matériel de vacances.
-- **Autorégulation tendineuse** : check-in pré-séance en 10 s (*Full Send / Standard / Protection*), feux tendineux sur 4 semaines (alerte dès 3 séances jaune/rouge consécutives), mini-log escalade 15 s et gestion du deload.
-- **Double progression 2,5 kg** : validation stricte `Rep Clean` + `RPE ≤ 8,5`, paliers tempo/pause automatiques en cas de plateau, gammes d'échauffement et calculateur visuel de disques.
-- **Statistiques & jalons fun** : heures cumulées (Street + Escalade), taux de propreté, tonnage lesté, temps isométrique, série active, top exercices, équivalents ludiques et badges à débloquer.
-- **Mur des records séparé de la progression** : un onglet **Records** dédié aux seuls meilleurs PR stricts, et un onglet **Progrès** regroupant objectifs, courbes temporelles et historique complet des anciens records.
-- **Suivi de la forme & juge vidéo strict adaptatif** : archive tes clips `.MOV` / `.MP4` localement, compare 2 tentatives côte à côte au ralenti et lance une vérification stricte dont le nombre d'images clés (**10 à 36 frames**) s'adapte automatiquement à la durée de chaque vidéo (démarrage direct rapide & anti-timeout).
-- **Mobile-first & hors-ligne** : cibles tactiles ≥ 48 px, thèmes **Sombre sportif** et **Clair plein soleil** affinés, schémas SVG dédiés (échauffements, préhab & abdos), chronos repos, isométrique et intervalle `30s / 10s`.
+## Fonctionnalités principales
 
-## Structure épurée du dépôt
+- **Programmation & modularité** : planning 7 jours réorganisable par glisser-déposer, prise en compte des séances d'escalade, profils matériel (dont *Mode Vacances*), gestionnaire de séances types (blocs classiques, circuits par tours, intervalles `30s / 10s`) et *Focus Pool* d'exercices actifs (32/70 par défaut).
+- **Progression & prévention tendineuse** : double progression calibrée sur des paliers de `2,5 kg` (`Rep Clean` + `RPE`, paliers tempo/pause automatiques sur plateau), check-in pré-séance rapide, suivi articulaire sur 4 semaines (*Tendon Traffic Light*) et gestion du deload.
+- **Interface séance mobile** : ergonomie pensée pour le téléphone (thèmes sombre et clair plein soleil, schémas vectoriels SVG, chronos repos / isométrique / `30s-10s` avec bips Web Audio API et Screen Wake Lock).
+- **Suivi & analyse vidéo** : statistiques cumulées, mur des meilleurs records stricts séparé de l'historique de progression, coffre vidéo local (comparateur ralenti côte à côte via IndexedDB) et assistant d'analyse technique vidéo / adaptation de planning via l'API Gemini côté serveur.
+
+## Stack & structure du dépôt
+
+**Stack** : TypeScript strict · React 19 · Vite · Tailwind CSS · Zod · Express (Node.js 22) · Firebase Auth / Firestore · Cloud Run · Vitest & Playwright.
 
 ```text
 CalisthenicsApp/
-├── config/                 # Configurations Vite, Vitest, Playwright, ESLint et TS serveur
-├── docs/                   # Guide utilisateur, déploiement et architecture détaillée
-├── public/                 # Manifest PWA, Service Worker et icônes iOS
-├── server/                 # Backend sécurisé (auth, coffre clé IA, config séances, analyse vidéo)
+├── .github/        # Workflow d'intégration continue (GitHub Actions)
+├── config/         # Configurations Vite, Vitest, Playwright, ESLint, TS serveur & .env.example
+├── docs/           # Architecture globale, guide d'utilisation & déploiement
+├── firebase/       # Configuration Web Firebase, schéma Firestore & règles de sécurité
+├── public/         # Manifest PWA, Service Worker & icônes iOS
+├── server/         # API Express (auth Bearer token, coffre clé API, routes IA Gemini)
 ├── src/
-│   ├── domain/             # Moteur métier 100 % pur (schémas Zod, templates, circuits, stats…)
-│   ├── data/               # Catalogue (70 exercices standardisés) et profils matériel (dont Mode Vacances)
-│   ├── lib/                # Synchronisation, audio/Wake Lock, extraction vidéo adaptative, coffre vidéo local
-│   ├── components/         # Composants UI modulaires (workout, planning, analytics, coach, ui)
-│   └── pages/              # Les 4 onglets (Entraînement, Setup, Progrès, Coach IA)
-├── tests/                  # Tests unitaires (Vitest) et E2E iPhone 15 Pro (Playwright)
-├── AGENTS.md / GEMINI.md   # Source de vérité pour les agents IA
-├── firestore.rules         # Règles d'isolation strictes par utilisateur
-└── server.js               # Point d'entrée Node.js production
+│   ├── domain/     # Moteur métier pur (règles d'entraînement, schémas Zod, stats)
+│   ├── data/       # Catalogue de 70 exercices standardisés & profils matériel
+│   ├── lib/        # Sync Firestore, audio/Wake Lock, extraction & coffre vidéo local
+│   ├── components/ # Composants UI modulaires (workout, planning, analytics, coach, ui)
+│   └── pages/      # Les 4 onglets (Entraînement, Setup, Progrès, Coach IA)
+└── tests/          # Tests unitaires (Vitest) & E2E mobile (Playwright)
 ```
 
-## Commandes
+## Documentation
+
+| Document | Contenu |
+| --- | --- |
+| [Architecture](./docs/ARCHITECTURE.md) | Grands axes de développement, choix techniques, pipeline vidéo et sécurité |
+| [Guide d'utilisation](./docs/USER_GUIDE.md) | Fonctionnement des 4 onglets (Entraînement, Setup, Progrès, Coach IA) |
+| [Installation & Déploiement](./docs/SETUP_DEPLOY.md) | Configuration locale, clés API, installation PWA sur iPhone et déploiement |
+
+## Développement local & vérifications
 
 ```bash
-bun install          # Installer toutes les dépendances
-npm run dev          # Lancer le serveur de développement client
-npm run typecheck    # Vérifier TypeScript strict (client + serveur)
-npm run lint         # ESLint (TypeScript + règles de sécurité)
-npm test             # Exécuter les tests unitaires du moteur métier
-npm run build        # Compiler le bundle client + le serveur Node.js
-npm run test:e2e     # Lancer les tests Playwright (viewport iPhone 15 Pro)
-npm start            # Démarrer le serveur de production (PORT=8080)
+bun install                       # Installer les dépendances
+cp config/.env.example .env.local # Optionnel : GEMINI_API_KEY pour tester l'IA en local
+npm run dev                       # Serveur de développement Vite (proxy /api -> :8080)
+npm run dev:server                # Backend Express compilé sur http://localhost:8080
+
+npm run typecheck                 # TypeScript strict (client + serveur)
+npm run lint                      # ESLint (TypeScript + règles Firestore)
+npm test                          # Tests unitaires Vitest
+npm run build                     # Build de production (dist/ + dist-server/)
+npm run test:e2e                  # Tests E2E Playwright (viewport iPhone 15 Pro)
 ```

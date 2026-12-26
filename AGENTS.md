@@ -1,18 +1,16 @@
-# AGENTS.md — Guide d'ingénierie pour agents IA
+# AGENTS.md — Architecture et conventions du dépôt
 
-Ce dépôt héberge une PWA mobile-first de suivi et de programmation **Streetlifting / Calisthenics / Escalade (bloc)** conçue pour être maintenue exclusivement par des agents IA de manière chirurgicale et sans régression.
+Ce dépôt héberge **Apex Calisthenics**, une PWA mobile-first de suivi et de programmation **Streetlifting / Calisthenics / Escalade (bloc)**. Ce fichier documente la carte exacte du projet, les commandes de vérification et les invariants techniques à respecter lors de toute évolution.
 
-## Carte du dépôt (racine épurée)
+## Carte du dépôt
 
 ```text
-├── AGENTS.md / GEMINI.md            # Règles d'architecture et playbooks agent
-├── README.md                        # Présentation générale et démarrage rapide
-├── config/                          # Outillage (vite, vitest, playwright, eslint, tsconfig.server)
-├── docs/                            # USER_GUIDE.md, SETUP_DEPLOY.md, ARCHITECTURE.md
-├── firebase-blueprint.json          # Schéma logique des collections Firestore
-├── firebase-applet-config.json      # Configuration Web Firebase (aucun secret backend)
-├── firestore.rules                  # Règles de sécurité strictes (ownerId == auth.uid)
-├── server.js                        # Point d'entrée Node.js production -> dist-server/server/index.js
+├── AGENTS.md                        # Conventions d'architecture et invariants techniques
+├── README.md                        # Présentation publique du projet et démarrage rapide
+├── config/                          # Outillage (vite, vitest, playwright, eslint, tsconfig.server, .env.example)
+├── docs/                            # ARCHITECTURE.md, USER_GUIDE.md, SETUP_DEPLOY.md
+├── firebase/                        # firebase-applet-config.json, firebase-blueprint.json, firestore.rules, .firebaserc
+├── public/                          # Manifest PWA, Service Worker et icônes iOS
 ├── server/
 │   ├── firebase-admin.ts            # Initialisation Admin SDK + verifyIdToken
 │   ├── ai-coach.ts                  # Client @google/genai (AI Studio & Vertex Express AQ.*) + prompts structurés
@@ -49,15 +47,17 @@ Ce dépôt héberge une PWA mobile-first de suivi et de programmation **Streetli
 │   │   └── ui/                      # Primitives accessibles (Dark / Soleil Clair)
 │   └── pages/                       # Les 4 onglets principaux (WorkoutPage, SetupPage, ProgressPage, CoachPage)
 └── tests/
-    ├── unit/                        # Tests Vitest exhaustifs sur src/domain/
+    ├── unit/                        # Tests Vitest exhaustifs sur src/domain/ et le juge vidéo
     └── e2e/                         # Tests Playwright viewport iPhone 15 Pro (393x852)
 ```
+
+Le point d'entrée de production Node.js est `dist-server/server/index.js` (généré par `npm run build` et exécuté par `npm start`).
 
 ## Commandes de vérification obligatoires
 
 Exécuter dans l'ordre avant tout commit / push :
 1. `npm run typecheck` (TypeScript `strict: true`, zéro `any` toléré)
-2. `npm run lint` (ESLint TypeScript via `config/eslint.config.js` + règles Firestore)
+2. `npm run lint` (ESLint TypeScript via `config/eslint.config.js` + `firebase/firestore.rules`)
 3. `npm test` (Vitest via `config/vitest.config.ts`)
 4. `npm run build` (Compilation `tsc` serveur via `config/tsconfig.server.json` + bundle `vite` client)
 5. `npm run test:e2e` (Playwright mobile 393×852 via `config/playwright.config.ts`)
