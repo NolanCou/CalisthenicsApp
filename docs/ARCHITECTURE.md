@@ -24,10 +24,11 @@ Ce document présente l'architecture globale d'**Apex Calisthenics**, les choix 
                 │                                 │
 ┌───────────────▼──────────────────┐   ┌──────────▼───────────────────┐
 │ Moteur métier pur (src/domain/)  │   │ Couche locale & sync         │
-│ 12 modules zéro dépendance       │   │ (src/lib/)                   │
+│ 13 modules zéro dépendance       │   │ (src/lib/)                   │
 │ + catalogue statique (src/data/) │   │ • Firestore persistentCache  │
-│   70 exercices & profils matos   │   │ • Extraction frames <canvas> │
-└──────────────────────────────────┘   │ • Coffre IndexedDB (15 clips)│
+│   70 exercices & profils matos   │   │ • Hook DnD insertion GPU     │
+└──────────────────────────────────┘   │ • Extraction frames <canvas> │
+                                       │ • Coffre IndexedDB (15 clips)│
                                        └──────────┬───────────────────┘
                                                   │ HTTPS + Bearer ID Token
 ┌─────────────────────────────────────────────────▼───────────────────┐
@@ -54,12 +55,12 @@ Le client et le serveur sont livrés sur un **service Cloud Run unique** : Expre
 
 ### 3.1. Moteur métier pur & algorithmique d'entraînement (`src/domain/`)
 
-Le cœur fonctionnel repose sur 12 modules déterministes et testables isolément :
+Le cœur fonctionnel repose sur 13 modules déterministes et testables isolément :
 
-- **Cycles flexibles & planification sous contraintes (`cycle.ts`, `scheduler.ts`)** : programmation de cycles rotatifs de **3 à 28 jours** (1 semaine ou plus) avec réorganisation par insertion (`moveCycleSlot`) et optimisation automatique respectant la récupération entre séances lourdes (espacement des gros blocs Push, évitement d'un Pull lourd le lendemain d'une séance de bloc, y compris au bouclage du cycle, jours de repos complets). Chaque cycle peut fonctionner en mode **Auto-adaptatif** (progression + fatigue/deload), **Manuel (fixe)** (application stricte des paramètres des séances types) ou être adapté sur demande via le **Coach IA**.
+- **Cycles flexibles, bases stables & planification sous contraintes (`cycle.ts`, `cycle-progression.ts`, `scheduler.ts`)** : programmation de cycles rotatifs de **3 à 28 jours** avec réorganisation par insertion (`moveCycleSlot`, hook partagé `src/lib/use-pointer-reorder.ts`) et optimisation automatique respectant la récupération entre séances lourdes. Les séances s'exécutent sur une **base de cycle stable** (`CycleBaselineSnapshot`, échelles de variantes adaptatives, intensité `% 1RM` et actualisation sélective à la demande via `computeNextCycleBaseline` / `applyCycleBaselineRefresh`, option **Deload** `-40 % volume / -15 % charge`, et rollback glissant 1 étape `revertToPreviousCycleBaseline`).
 - **Double progression & calculs de charge (`progression.ts`, `calculators.ts`)** : progression calibrée sur des paliers réels de `2,5 kg` (pas de micro-disques). La montée de charge exige une validation stricte `Rep Clean` sur toutes les séries avec `RPE ≤ 8,5`. En cas de plateau, un palier intermédiaire tempo/pause est introduit automatiquement. Le module de calcul gère également les gammes d'échauffement progressives, la décomposition visuelle des disques, l'estimation d'e1RM strict et la force relative (`% PDC`).
 - **Autorégulation & prévention tendineuse (`autoregulation.ts`)** : croisement du check-in pré-séance (énergie + 4 zones articulaires) et du dernier retour d'escalade pour ajuster la séance (*Full Send / Standard / Protection*). Un suivi visuel sur 4 semaines (*Tendon Traffic Light*) signale toute zone sollicitée de façon prolongée et pilote les semaines de décharge (*deload*).
-- **Templates, zones d'échauffement & *Focus Pool* unifié (`templates.ts`, `substitution.ts`, `workout-generator.ts`)** : génération des séances à partir de modèles configurables jusqu'à 30 entrées (blocs classiques, lest cible, circuits par tours, intervalles `30s / 10s`), regroupement automatique des échauffements en **zones cibles**, builder pur de séance depuis dictée IA (`buildCompletedSessionFromAiLog`), adaptation selon le profil matériel actif et source de vérité unique sur les exercices actifs (*Focus Pool*).
+- **Templates structurels, circuits contigus & *Focus Pool* unifié (`templates.ts`, `substitution.ts`, `workout-generator.ts`)** : modèles configurables jusqu'à 30 entrées (blocs classiques, variantes auto, `% 1RM`, circuits par tours et intervalles `30s / 10s`), helpers purs de circuits et réordonnancement (`getTemplateCircuits`, `assignBlockToCircuit`, `updateCircuitGroupMetadata`, `reorderTemplateBlocks`), regroupement automatique des échauffements en **zones cibles**, builder pur depuis dictée IA (`buildCompletedSessionFromAiLog`), respect strict des templates explicites (pas de swap silencieux ni de déduplication destructive) et source de vérité unique sur les exercices actifs (*Focus Pool*).
 
 ### 3.2. Typage strict & contrats partagés (`src/domain/schemas.ts`)
 
@@ -96,7 +97,7 @@ La fiabilité du dépôt repose sur une pyramide de vérifications exécutées l
 | Niveau | Outil | Périmètre |
 | --- | --- | --- |
 | Analyse statique | `tsc` (client + serveur) & ESLint | Typage strict, zéro `any`, audit des règles `firebase/firestore.rules` |
-| Tests unitaires | Vitest | **78 tests** couvrant le moteur métier pur (`src/domain/`) et le juge vidéo (`ai-judge.test.ts`) |
+| Tests unitaires | Vitest | **83 tests** couvrant le moteur métier pur (`src/domain/`) et le juge vidéo (`ai-judge.test.ts`) |
 | Tests E2E mobile | Playwright (`393×852`) | **4 scénarios** en viewport iPhone 15 Pro (navigation, cycles, gestionnaire, circuits, zéro overflow) |
 | Build & runtime | Vite + `tsc` serveur | Compilation `dist/` + `dist-server/` exécutée sur Node.js 22 (Cloud Run) |
 

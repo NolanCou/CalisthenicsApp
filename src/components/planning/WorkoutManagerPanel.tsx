@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   CalendarPlus,
   Check,
   Copy,
+  GripVertical,
   Layers,
   Play,
   Plus,
@@ -15,8 +14,23 @@ import {
   Trash2,
 } from 'lucide-react';
 import { getCycleDayDisplayLabel } from '../../domain/cycle.js';
+import {
+  PROGRESSION_FAMILY_LABELS,
+  computeWeightedTargetFromPercent1RM,
+  getPrescriptionKeyForBlock,
+  inferProgressionFamily,
+  isDipWeightedExercise,
+  isPullWeightedExercise,
+} from '../../domain/cycle-progression.js';
+import {
+  assignBlockToCircuit,
+  getTemplateCircuits,
+  reorderTemplateBlocks,
+  updateCircuitGroupMetadata,
+} from '../../domain/templates.js';
 import { getWarmupZonesForTemplate } from '../../domain/workout-generator.js';
 import type {
+  CycleBaselineSnapshot,
   CycleSlot,
   Exercise,
   PlannedExerciseBlock,
@@ -25,6 +39,7 @@ import type {
   WorkoutTemplateBlock,
   WorkoutTemplateCategory,
 } from '../../domain/schemas.js';
+import { usePointerReorder } from '../../lib/use-pointer-reorder.ts';
 import {
   Badge,
   Button,
@@ -40,6 +55,7 @@ interface WorkoutManagerPanelProps {
   templates: WorkoutTemplate[];
   activeExerciseIds: string[];
   cycle: TrainingCycle;
+  activeBaseline: CycleBaselineSnapshot;
   initialEditTemplateId?: string | null;
   onConsumeInitialEditTemplateId?: () => void;
   onLaunchTemplate: (templateId: string) => void;
@@ -115,6 +131,7 @@ export function WorkoutManagerPanel({
   templates,
   activeExerciseIds,
   cycle,
+  activeBaseline,
   initialEditTemplateId,
   onConsumeInitialEditTemplateId,
   onLaunchTemplate,
@@ -136,6 +153,20 @@ export function WorkoutManagerPanel({
   const [poolStatusFilter, setPoolStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [confirmReset, setConfirmReset] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const blockReorder = usePointerReorder({
+    itemCount: editing?.blocks.length ?? 0,
+    onMove: (fromIdx, toIdx) =>
+      setEditing((prev) =>
+        prev ? { ...prev, blocks: reorderTemplateBlocks(prev.blocks, fromIdx, toIdx) } : prev,
+      ),
+    gapPx: 8,
+  });
+
+  const editingCircuits = useMemo(
+    () => (editing ? getTemplateCircuits(editing.blocks) : []),
+    [editing],
+  );
 
   useEffect(() => {
     if (!initialEditTemplateId) return;
@@ -242,17 +273,6 @@ export function WorkoutManagerPanel({
       if (!prev) return prev;
       const blocks = prev.blocks.map((b, i) => (i === index ? { ...b, ...patch } : b));
       return { ...prev, blocks };
-    });
-  }
-
-  function moveEditingBlock(index: number, delta: -1 | 1) {
-    setEditing((prev) => {
-      if (!prev) return prev;
-      const target = index + delta;
-      if (target < 0 || target >= prev.blocks.length) return prev;
-      const next = [...prev.blocks];
-      [next[index], next[target]] = [next[target], next[index]];
-      return { ...prev, blocks: next };
     });
   }
 
@@ -620,7 +640,7 @@ export function WorkoutManagerPanel({
           setShowAddBlockPicker(false);
         }}
         title={editing?.name ?? 'Modifier la séance'}
-        subtitle="Les séances générées évolueront automatiquement à partir de cette base."
+        subtitle="Modèle structurel : exercices, circuits, variantes auto et % 1RM. Glisse les poignées pour réordonner."
       >
         {editing ? (
           <div className="space-y-4">
@@ -708,6 +728,7 @@ export function WorkoutManagerPanel({
                   Exercices ({editing.blocks.length}/16)
                 </span>
                 <Button
+                  id="manager-add-block-btn"
                   variant="skill"
                   className="px-3 text-xs"
                   disabled={editing.blocks.length >= 16}
@@ -727,6 +748,7 @@ export function WorkoutManagerPanel({
                   }}
                 >
                   <input
+                    id="manager-add-block-search"
                     type="search"
                     value={addBlockSearch}
                     onChange={(e) => setAddBlockSearch(e.target.value)}
@@ -742,6 +764,7 @@ export function WorkoutManagerPanel({
                     {addableExercises.slice(0, 20).map((ex) => (
                       <button
                         key={ex.id}
+                        id={`manager-add-block-opt-${ex.id}`}
                         type="button"
                         onClick={() => addBlockToEditing(ex)}
                         className="flex min-h-[48px] w-full items-center justify-between rounded-xl border px-3 text-left text-xs font-bold"
@@ -759,131 +782,159 @@ export function WorkoutManagerPanel({
                 </div>
               ) : null}
 
-              {editing.blocks.map((blk, idx) => {
-                const ex = catalogMap.get(blk.exerciseId);
-                const inCircuit = Boolean(blk.circuitGroupId);
-                return (
+              <div ref={blockReorder.listRef} className="relative space-y-2">
+                {blockReorder.indicatorTopPx !== null ? (
                   <div
-                    key={`${blk.exerciseId}-${idx}`}
-                    className="space-y-2 rounded-2xl border p-3"
+                    id="manager-drop-indicator"
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-1 left-1 z-40 h-1 rounded-full"
                     style={{
-                      backgroundColor: 'var(--surface-muted)',
-                      borderColor: inCircuit ? 'var(--skill)' : 'var(--border)',
+                      top: `${blockReorder.indicatorTopPx}px`,
+                      backgroundColor: 'var(--accent)',
+                      boxShadow: '0 0 12px var(--accent)',
                     }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-extrabold" style={{ color: 'var(--ink)' }}>
-                          {idx + 1}. {ex?.shortName ?? blk.exerciseId}
-                        </p>
-                        <p className="text-[10px] font-medium" style={{ color: blk.section === 'warmup' ? 'var(--ok)' : 'var(--muted)' }}>
-                          {blk.section === 'warmup'
-                            ? 'Zone d’échauffement — regroupée automatiquement en début de séance'
-                            : SECTION_SHORT[blk.section]}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          aria-label="Monter"
-                          disabled={idx === 0}
-                          onClick={() => moveEditingBlock(idx, -1)}
-                          className="flex h-12 w-12 items-center justify-center rounded-xl border disabled:opacity-35"
-                          style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
-                        >
-                          <ArrowUp size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Descendre"
-                          disabled={idx === editing.blocks.length - 1}
-                          onClick={() => moveEditingBlock(idx, 1)}
-                          className="flex h-12 w-12 items-center justify-center rounded-xl border disabled:opacity-35"
-                          style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
-                        >
-                          <ArrowDown size={15} />
-                        </button>
+                  />
+                ) : null}
+
+                {editing.blocks.map((blk, idx) => {
+                  const ex = catalogMap.get(blk.exerciseId);
+                  const inCircuit = Boolean(blk.circuitGroupId);
+                  const isDragging = blockReorder.draggingIdx === idx;
+                  const family = ex ? inferProgressionFamily(ex.id) : undefined;
+                  const rxKey = getPrescriptionKeyForBlock(blk);
+                  const rx = activeBaseline.prescriptions[rxKey];
+                  const resolvedEx = rx ? catalogMap.get(rx.resolvedExerciseId) : undefined;
+                  const isWeightedLift =
+                    ex?.metricType === 'weighted_reps' &&
+                    (isPullWeightedExercise(ex.id) || isDipWeightedExercise(ex.id));
+                  const est1RM =
+                    ex && isDipWeightedExercise(ex.id)
+                      ? activeBaseline.estimatedDip1RMKg
+                      : activeBaseline.estimatedPull1RMKg;
+                  const pctChoices = isWeightedLift
+                    ? Array.from(
+                        new Set(
+                          blk.loadPercent1RM
+                            ? [75, 82, 87, 92, blk.loadPercent1RM]
+                            : [75, 82, 87, 92],
+                        ),
+                      ).sort((a, b) => a - b)
+                    : [];
+                  const pctPreview =
+                    isWeightedLift && blk.loadPercent1RM && est1RM > 0
+                      ? computeWeightedTargetFromPercent1RM(est1RM, blk.loadPercent1RM, 2.5)
+                      : null;
+
+                  return (
+                    <div
+                      key={`${blk.exerciseId}-${idx}`}
+                      ref={(el) => {
+                        blockReorder.rowRefs.current[idx] = el;
+                      }}
+                      data-template-block-index={idx}
+                      className="space-y-2.5 rounded-2xl border p-3"
+                      style={{
+                        ...blockReorder.getItemStyle(idx),
+                        backgroundColor: 'var(--surface-muted)',
+                        borderColor: isDragging
+                          ? 'var(--accent)'
+                          : inCircuit
+                            ? 'var(--skill)'
+                            : 'var(--border)',
+                        boxShadow: isDragging ? '0 10px 28px rgba(0, 0, 0, 0.35)' : undefined,
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <button
+                            id={`manager-block-drag-${idx}`}
+                            type="button"
+                            aria-label={`Réordonner ${ex?.shortName ?? blk.exerciseId}`}
+                            className="flex h-12 w-12 shrink-0 touch-none cursor-grab items-center justify-center rounded-xl border active:cursor-grabbing"
+                            style={{
+                              backgroundColor: isDragging ? 'var(--accent-soft)' : 'var(--surface)',
+                              borderColor: isDragging ? 'var(--accent)' : 'var(--border)',
+                              color: isDragging ? 'var(--accent)' : 'var(--muted)',
+                            }}
+                            {...blockReorder.getHandleProps(idx)}
+                          >
+                            <GripVertical size={18} />
+                          </button>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-extrabold" style={{ color: 'var(--ink)' }}>
+                              {idx + 1}. {ex?.shortName ?? blk.exerciseId}
+                            </p>
+                            <p
+                              className="text-[10px] font-medium"
+                              style={{ color: blk.section === 'warmup' ? 'var(--ok)' : 'var(--muted)' }}
+                            >
+                              {blk.section === 'warmup'
+                                ? 'Zone d’échauffement — regroupée en début de séance'
+                                : SECTION_SHORT[blk.section]}
+                            </p>
+                          </div>
+                        </div>
                         <button
                           type="button"
                           aria-label="Retirer"
                           disabled={editing.blocks.length <= 1}
                           onClick={() => removeEditingBlock(idx)}
-                          className="flex h-12 w-12 items-center justify-center rounded-xl border disabled:opacity-35"
+                          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border disabled:opacity-35"
                           style={{ borderColor: 'var(--border)', color: 'var(--danger)' }}
                         >
                           <Trash2 size={15} />
                         </button>
                       </div>
-                    </div>
 
-                    <div className={`grid gap-2 ${ex?.metricType === 'weighted_reps' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
-                      <div>
-                        <label htmlFor={`manager-block-sets-${idx}`} className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
-                          Séries
-                        </label>
-                        <NumericInput
-                          id={`manager-block-sets-${idx}`}
-                          value={blk.sets}
-                          min={1}
-                          max={8}
-                          fallback={3}
-                          ariaLabel="Nombre de séries"
-                          onChange={(nextSets) => {
-                            if (nextSets === undefined) return;
-                            updateEditingBlock(idx, {
-                              sets: nextSets,
-                              ...(blk.circuitMode === 'interval_30_10' ? { circuitRounds: nextSets } : {}),
-                            });
-                          }}
-                          className="font-mono-num min-h-[48px] w-full rounded-xl border px-2 text-base font-bold"
-                          style={{
-                            backgroundColor: 'var(--surface)',
-                            borderColor: 'var(--border)',
-                            color: 'var(--ink)',
-                          }}
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor={`manager-block-reps-${idx}`} className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
-                          {ex?.metricType === 'isometric_sec' ? 'Sec' : 'Reps'}
-                        </label>
-                        <NumericInput
-                          id={`manager-block-reps-${idx}`}
-                          value={blk.repsOrSec}
-                          min={1}
-                          max={300}
-                          fallback={10}
-                          ariaLabel={ex?.metricType === 'isometric_sec' ? 'Secondes' : 'Répétitions'}
-                          onChange={(nextVal) => {
-                            if (nextVal === undefined) return;
-                            updateEditingBlock(idx, { repsOrSec: nextVal });
-                          }}
-                          className="font-mono-num min-h-[48px] w-full rounded-xl border px-2 text-base font-bold"
-                          style={{
-                            backgroundColor: 'var(--surface)',
-                            borderColor: 'var(--border)',
-                            color: 'var(--ink)',
-                          }}
-                        />
-                      </div>
-                      {ex?.metricType === 'weighted_reps' ? (
+                      <div className={`grid gap-2 ${inCircuit ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                        {!inCircuit ? (
+                          <div>
+                            <label
+                              htmlFor={`manager-block-sets-${idx}`}
+                              className="text-[10px] font-bold"
+                              style={{ color: 'var(--muted)' }}
+                            >
+                              Séries
+                            </label>
+                            <NumericInput
+                              id={`manager-block-sets-${idx}`}
+                              value={blk.sets}
+                              min={1}
+                              max={8}
+                              fallback={3}
+                              ariaLabel="Nombre de séries"
+                              onChange={(nextSets) => {
+                                if (nextSets === undefined) return;
+                                updateEditingBlock(idx, { sets: nextSets });
+                              }}
+                              className="font-mono-num min-h-[48px] w-full rounded-xl border px-2 text-base font-bold"
+                              style={{
+                                backgroundColor: 'var(--surface)',
+                                borderColor: 'var(--border)',
+                                color: 'var(--ink)',
+                              }}
+                            />
+                          </div>
+                        ) : null}
                         <div>
-                          <label htmlFor={`manager-block-load-${idx}`} className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
-                            Lest (kg)
+                          <label
+                            htmlFor={`manager-block-rest-${idx}`}
+                            className="text-[10px] font-bold"
+                            style={{ color: 'var(--muted)' }}
+                          >
+                            Repos (s)
                           </label>
                           <NumericInput
-                            id={`manager-block-load-${idx}`}
-                            value={blk.targetLoadKg}
+                            id={`manager-block-rest-${idx}`}
+                            value={blk.restSec}
                             min={0}
-                            max={200}
-                            step={2.5}
-                            allowDecimal
-                            allowEmpty
-                            placeholder="Auto"
-                            ariaLabel="Lest cible en kg"
-                            onChange={(nextLoad) =>
-                              updateEditingBlock(idx, { targetLoadKg: nextLoad })
-                            }
+                            max={360}
+                            fallback={90}
+                            ariaLabel="Temps de repos en secondes"
+                            onChange={(nextRest) => {
+                              if (nextRest === undefined) return;
+                              updateEditingBlock(idx, { restSec: nextRest });
+                            }}
                             className="font-mono-num min-h-[48px] w-full rounded-xl border px-2 text-base font-bold"
                             style={{
                               backgroundColor: 'var(--surface)',
@@ -892,116 +943,265 @@ export function WorkoutManagerPanel({
                             }}
                           />
                         </div>
-                      ) : null}
-                      <div>
-                        <label htmlFor={`manager-block-rest-${idx}`} className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
-                          Repos (s)
-                        </label>
-                        <NumericInput
-                          id={`manager-block-rest-${idx}`}
-                          value={blk.restSec}
-                          min={0}
-                          max={360}
-                          fallback={90}
-                          ariaLabel="Temps de repos en secondes"
-                          onChange={(nextRest) => {
-                            if (nextRest === undefined) return;
-                            updateEditingBlock(idx, { restSec: nextRest });
-                          }}
-                          className="font-mono-num min-h-[48px] w-full rounded-xl border px-2 text-base font-bold"
-                          style={{
-                            backgroundColor: 'var(--surface)',
-                            borderColor: 'var(--border)',
-                            color: 'var(--ink)',
-                          }}
-                        />
                       </div>
-                    </div>
 
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateEditingBlock(
-                            idx,
-                            inCircuit
-                              ? {
-                                  circuitGroupId: undefined,
-                                  circuitLabel: undefined,
-                                  circuitRounds: undefined,
-                                  circuitMode: undefined,
-                                  circuitWorkSec: undefined,
-                                  circuitRestSec: undefined,
-                                }
-                              : {
-                                  circuitGroupId: `circuit-${editing.id}`,
-                                  circuitLabel: 'Circuit',
-                                  circuitRounds: 3,
-                                  circuitMode: 'rounds',
-                                  circuitRestSec: 90,
-                                },
-                          )
-                        }
-                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold"
-                        style={{
-                          backgroundColor: inCircuit ? 'var(--skill-soft)' : 'var(--surface)',
-                          borderColor: inCircuit ? 'var(--skill)' : 'var(--border)',
-                          color: inCircuit ? 'var(--skill)' : 'var(--muted)',
-                        }}
-                      >
-                        <Layers size={12} />
-                        {inCircuit ? 'Dans un circuit' : 'Mettre en circuit'}
-                      </button>
-
-                      {inCircuit ? (
-                        <>
+                      {family ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-2.5 py-2" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                              {blk.adaptiveVariant ? PROGRESSION_FAMILY_LABELS[family] : 'Exercice fixe'}
+                            </p>
+                            <p className="truncate text-[11px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                              Actuelle : {resolvedEx?.shortName ?? ex?.shortName ?? blk.exerciseId}
+                            </p>
+                          </div>
                           <button
+                            id={`manager-block-adaptive-${idx}`}
                             type="button"
+                            aria-pressed={Boolean(blk.adaptiveVariant)}
                             onClick={() =>
-                              updateEditingBlock(idx, {
-                                circuitMode:
-                                  blk.circuitMode === 'interval_30_10' ? 'rounds' : 'interval_30_10',
-                                ...(blk.circuitMode === 'interval_30_10'
-                                  ? { circuitWorkSec: undefined, circuitRestSec: 90 }
-                                  : { circuitWorkSec: 30, circuitRestSec: 10 }),
-                              })
+                              updateEditingBlock(
+                                idx,
+                                blk.adaptiveVariant
+                                  ? { adaptiveVariant: false, progressionFamily: undefined }
+                                  : { adaptiveVariant: true, progressionFamily: family },
+                              )
                             }
-                            className="min-h-[44px] rounded-xl border px-2.5 text-[11px] font-bold"
+                            className="min-h-[44px] shrink-0 rounded-xl border px-3 text-[11px] font-extrabold transition-colors"
                             style={{
-                              backgroundColor: 'var(--surface)',
-                              borderColor: 'var(--border)',
-                              color: 'var(--ink-secondary)',
+                              backgroundColor: blk.adaptiveVariant ? 'var(--accent)' : 'var(--surface-muted)',
+                              borderColor: blk.adaptiveVariant ? 'var(--accent)' : 'var(--border)',
+                              color: blk.adaptiveVariant ? 'var(--accent-ink)' : 'var(--ink-secondary)',
                             }}
                           >
-                            {blk.circuitMode === 'interval_30_10' ? 'Chrono 30s / 10s' : 'Par tours'}
+                            {blk.adaptiveVariant ? 'Variante auto' : 'Exo fixe'}
                           </button>
-                          <label className="inline-flex items-center gap-1 text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
-                            Tours
-                            <NumericInput
-                              id={`manager-block-rounds-${idx}`}
-                              value={blk.circuitRounds ?? 3}
-                              min={1}
-                              max={6}
-                              fallback={3}
-                              ariaLabel="Nombre de tours du circuit"
-                              onChange={(nextRounds) => {
-                                if (nextRounds === undefined) return;
-                                updateEditingBlock(idx, { circuitRounds: nextRounds });
+                        </div>
+                      ) : null}
+
+                      {isWeightedLift ? (
+                        <div className="space-y-1.5 rounded-xl border px-2.5 py-2" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                              Intensité (% 1RM)
+                            </span>
+                            {pctPreview ? (
+                              <span className="font-mono-num text-[11px] font-extrabold" style={{ color: 'var(--accent)' }}>
+                                ≈ +{pctPreview.loadKg} kg · {pctPreview.targetReps} reps
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-medium" style={{ color: 'var(--muted)' }}>
+                                Charge pilotée par le cycle
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {pctChoices.map((pct) => {
+                              const active = blk.loadPercent1RM === pct;
+                              return (
+                                <button
+                                  key={pct}
+                                  id={`manager-block-pct-${idx}-${pct}`}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() =>
+                                    updateEditingBlock(idx, {
+                                      loadPercent1RM: active ? undefined : pct,
+                                    })
+                                  }
+                                  className="font-mono-num min-h-[44px] rounded-xl border px-2.5 text-[11px] font-extrabold transition-colors"
+                                  style={{
+                                    backgroundColor: active ? 'var(--accent)' : 'var(--surface-muted)',
+                                    borderColor: active ? 'var(--accent)' : 'var(--border)',
+                                    color: active ? 'var(--accent-ink)' : 'var(--ink-secondary)',
+                                  }}
+                                >
+                                  {pct} %
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        {inCircuit && blk.circuitGroupId ? (
+                          <>
+                            <span
+                              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-extrabold"
+                              style={{
+                                backgroundColor: 'var(--skill-soft)',
+                                borderColor: 'var(--skill)',
+                                color: 'var(--skill)',
                               }}
-                              className="font-mono-num h-[48px] w-16 rounded-xl border px-2 text-center text-base font-bold"
+                            >
+                              <Layers size={12} />
+                              {blk.circuitLabel ?? 'Circuit'} · {blk.circuitRounds ?? 3} tours
+                            </span>
+                            <button
+                              id={`manager-block-leave-circuit-${idx}`}
+                              type="button"
+                              onClick={() =>
+                                setEditing((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        blocks: assignBlockToCircuit(prev.blocks, idx, null, prev.id),
+                                      }
+                                    : prev,
+                                )
+                              }
+                              className="min-h-[44px] rounded-xl border px-2.5 text-[11px] font-bold"
                               style={{
                                 backgroundColor: 'var(--surface)',
                                 borderColor: 'var(--border)',
-                                color: 'var(--ink)',
+                                color: 'var(--danger)',
                               }}
-                            />
-                          </label>
-                        </>
-                      ) : null}
+                            >
+                              Retirer du circuit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const groupId = blk.circuitGroupId;
+                                if (!groupId) return;
+                                setEditing((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        blocks: updateCircuitGroupMetadata(prev.blocks, groupId, {
+                                          circuitMode:
+                                            blk.circuitMode === 'interval_30_10'
+                                              ? 'rounds'
+                                              : 'interval_30_10',
+                                          ...(blk.circuitMode === 'interval_30_10'
+                                            ? { circuitRestSec: 90 }
+                                            : { circuitWorkSec: 30, circuitRestSec: 10 }),
+                                        }),
+                                      }
+                                    : prev,
+                                );
+                              }}
+                              className="min-h-[44px] rounded-xl border px-2.5 text-[11px] font-bold"
+                              style={{
+                                backgroundColor: 'var(--surface)',
+                                borderColor: 'var(--border)',
+                                color: 'var(--ink-secondary)',
+                              }}
+                            >
+                              {blk.circuitMode === 'interval_30_10' ? 'Chrono 30s / 10s' : 'Par tours'}
+                            </button>
+                            <label
+                              className="inline-flex items-center gap-1 text-[10px] font-bold"
+                              style={{ color: 'var(--muted)' }}
+                            >
+                              Tours
+                              <NumericInput
+                                id={`manager-block-rounds-${idx}`}
+                                value={blk.circuitRounds ?? 3}
+                                min={1}
+                                max={6}
+                                fallback={3}
+                                ariaLabel="Nombre de tours du circuit"
+                                onChange={(nextRounds) => {
+                                  const groupId = blk.circuitGroupId;
+                                  if (nextRounds === undefined || !groupId) return;
+                                  setEditing((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          blocks: updateCircuitGroupMetadata(prev.blocks, groupId, {
+                                            circuitRounds: nextRounds,
+                                          }),
+                                        }
+                                      : prev,
+                                  );
+                                }}
+                                className="font-mono-num h-[48px] w-16 rounded-xl border px-2 text-center text-base font-bold"
+                                style={{
+                                  backgroundColor: 'var(--surface)',
+                                  borderColor: 'var(--border)',
+                                  color: 'var(--ink)',
+                                }}
+                              />
+                            </label>
+                          </>
+                        ) : (
+                          <>
+                            {editingCircuits.map((c, cIdx) => (
+                              <button
+                                key={c.groupId}
+                                id={
+                                  cIdx === 0
+                                    ? `manager-block-join-circuit-${idx}`
+                                    : `manager-block-join-circuit-${idx}-${c.groupId}`
+                                }
+                                type="button"
+                                onClick={() =>
+                                  setEditing((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          blocks: assignBlockToCircuit(
+                                            prev.blocks,
+                                            idx,
+                                            c.groupId,
+                                            prev.id,
+                                          ),
+                                        }
+                                      : prev,
+                                  )
+                                }
+                                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-extrabold"
+                                style={{
+                                  backgroundColor: 'var(--skill-soft)',
+                                  borderColor: 'var(--skill)',
+                                  color: 'var(--skill)',
+                                }}
+                              >
+                                <Layers size={12} />
+                                + Rejoindre « {c.label} »
+                              </button>
+                            ))}
+                            <button
+                              id={`manager-block-new-circuit-${idx}`}
+                              type="button"
+                              onClick={() =>
+                                setEditing((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        blocks: assignBlockToCircuit(
+                                          prev.blocks,
+                                          idx,
+                                          'new',
+                                          prev.id,
+                                        ),
+                                      }
+                                    : prev,
+                                )
+                              }
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold"
+                              style={{
+                                backgroundColor: 'var(--surface)',
+                                borderColor: 'var(--border)',
+                                color: 'var(--muted)',
+                              }}
+                            >
+                              <Layers size={12} />
+                              + Nouveau circuit
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+
+              <p className="rounded-xl border px-3 py-2 text-[11px] leading-snug" style={{ backgroundColor: 'var(--surface-muted)', borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                Les reps, temps de hold, charges et variantes évoluent lors de « Actualiser selon perfs » dans Setup → Cycle.
+              </p>
             </div>
 
             <div className="flex flex-col gap-2 pt-2">

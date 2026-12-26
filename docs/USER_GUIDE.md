@@ -7,31 +7,34 @@ L'application est organisée autour de **4 onglets** conçus pour une navigation
 ## 1. Onglet **Setup** (programmation & adaptation)
 
 Tout ce qui structure la programmation est regroupé en 4 sous-vues :
-- **Cycle** : planificateur flexible de **3 à 28 jours** (raccourcis `7 j`, `10 j`, `14 j` ou ajustement `−/+`) avec **glisser-déposer par insertion** via la poignée gauche (glisse un jour entre deux autres avec ligne d'insertion animée, ou utilise *Monter / Descendre* au tap, place *Escalade*, *Repos*, *Indispo*, ancre *Aujourd'hui* ou optimise automatiquement). Permet de basculer entre **Auto-adaptatif** (progression + fatigue/deload), **Manuel (fixe)** (suit exactement les réglages des séances types) et **Coach IA** pour adapter le cycle à la demande.
-- **Séances** : **gestionnaire de séances & Focus Pool**. Regroupe les 10 séances types et les créations personnalisées (jusqu'à 30 séances : blocs classiques, circuits par tours et intervalles `30s / 10s`), permet d'éditer durée, séries, répétitions, **lest cible (`kg`)** et repos avec saisie tactile adaptée au clavier iPhone, affiche les **zones d'échauffement** de chaque séance, intègre n'importe quelle séance dans le cycle via **`+ Cycle`**, sollicite **`Adapter avec IA`**, et gère la source unique des exercices **Actifs** (32 par défaut) vs **En réserve** (38 autres, activables en 1 tap).
+- **Cycle** : planificateur flexible de **3 à 28 jours** (raccourcis `7 j`, `10 j`, `14 j`, barre d'accès rapide horizontale et ajustement `−/+`) avec **glisser-déposer par insertion** via la poignée gauche (glisse un jour entre deux autres avec ligne d'insertion animée, place *Escalade*, *Repos*, *Indispo*, ancre *Aujourd'hui* ou optimise automatiquement). Le cycle reste volontairement sur une **base stable** jusqu'à action explicite :
+  - **`Actualiser selon perfs`** : ouvre un aperçu détaillé avec cases à cocher pour choisir quelles évolutions appliquer (charge `+2,5 kg` / recalibrage `% 1RM`, temps/reps ou passage à la variante supérieure),
+  - **`Option Deload`** (proposée automatiquement quand la décharge ou ≥ 2 alertes tendineuses sont détectées) : volume `-40 %` et intensité `-15 %`,
+  - **`Revenir au cycle précédent`** : retour en arrière glissant d'une étape (si tu valides une nouvelle base après une semaine, celle-ci devient la référence la plus récente).
+- **Séances** : **gestionnaire structurel & Focus Pool**. Regroupe les 10 séances types et tes créations personnalisées (jusqu'à 30 séances : blocs classiques, circuits par tours et intervalles `30s / 10s`). L'éditeur se concentre sur la **structure** (exercices, ordre par **glisser-déposer par insertion**, circuits unifiés via **`+ Rejoindre`**, séries, repos, bascule **`Variante auto` / `Exo fixe`** pour les familles de figures et intensité **`% 1RM`** sur le lesté avec aperçu en kg), sans encombrer avec les reps ou charges fixes. Intègre n'importe quelle séance dans le cycle via **`+ Cycle`**, sollicite **`Adapter avec IA`**, et gère la source unique des exercices **Actifs** (32 par défaut) vs **En réserve** (38 autres, activables en 1 tap).
 - **Forme** : **check-in pré-séance rapide** (énergie + 4 voyants tendineux), **mini-log escalade** (avec raccourcis pour enchaîner un **complément abdos**) et gestion de la semaine de **décharge (Deload)**.
 - **Matos** : sélection du bloc actif (*Planche & HSPU*, *Streetlifting*, *Équilibré*, *Pic / Test 1RM*) et du profil matériel (*Salle Street*, *Parc*, *Maison*, *Vacances — Barre seule / Aucun matériel*, ou profil personnalisé).
 
-Un bandeau **Aujourd'hui** en haut de l'écran affiche le jour du cycle (`Jour X/N`), le mode (`Auto` / `Manuel`) et permet de lancer directement la séance prévue.
+Un bandeau **Aujourd'hui** en haut de l'écran affiche le jour du cycle (`Jour X/N`), l'état de la base (`Base stable` / `Deload`) et permet de lancer directement la séance prévue.
 
 ---
 
 ## 2. Onglet **Entraînement** (guidé, circuits visuels, dictée IA)
 
-1. **Écran de lancement** : affiche le jour du cycle, la phase active, le mode (`Auto` / `Manuel`), le nombre d'exercices et la durée estimée. Il permet de :
+1. **Écran de lancement** : affiche le jour du cycle, la base active (`Base #N` / `Deload actif`), un badge de rappel si une séance a déjà été enregistrée aujourd'hui, le nombre d'exercices et la durée estimée. Toute modification enregistrée dans **Setup → Séances** se reflète immédiatement ici. Il permet de :
    - démarrer la séance prévue en 1 tap (directement sur le 1er exercice principal après le résumé de **zone d'échauffement**),
    - **dicter ou écrire librement ta séance à l'IA** (`Dicter / Logger par IA`) : l'IA déduit automatiquement quelle séance a réellement été effectuée (même différente de celle lancée) et pré-remplit les séries/charges,
    - activer le mode **Express (~40 min)** pour une séance condensée,
    - choisir une séance via le sélecteur unifié (**`Mon cycle`** ou **`Toutes`** pour accéder aux séances libres : *Abdos 30/10*, *Abdos Feeling*, *Lesté Top Set*, *Front Lever*, *Équilibre HS*, *Libre / Test*, ou séances personnalisées),
    - ajouter un **complément abdos** (*Feeling* ou *Circuit 30/10*) en fin de séance,
-   - visualiser la **zone d'échauffement** regroupée (détail dépliable à la demande) et les **blocs Circuit** encadrés avec les stations `A / B / C / D…`.
+   - visualiser la **zone d'échauffement** regroupée (détail dépliable à la demande) et les **blocs Circuit** unifiés avec les stations `A / B / C / D…`.
 2. **Mode actif (1 exercice à la fois)** :
    - Barre supérieure compacte avec **chrono en direct (`mm:ss`)**, progression `X/Y séries`, `% Rep Clean` et bouton **Terminer**.
    - **Bandeau Zone d'échauffement** au-dessus du rail d'exercices : rappelle les zones à mobiliser avec validation en 1 tap (`Valider échauff.`) et guides dépliables.
    - **Bandeau Circuit** lorsqu'un exercice fait partie d'un circuit : tour en cours (`Tour X / N`), pastilles de stations cliquables, passage rapide à la station suivante, et pour le **Circuit Abdos `30s / 10s`**, accès au **chrono plein écran `30s / 10s`** (bips audio, maintien d'écran et validation automatique des séries).
-   - **Rail d'exercices** principaux + bouton **`+ Exo`** (filtré par défaut sur le **Focus Pool**, avec bascule vers les **70 exercices** du catalogue).
-   - Saisie directe au clavier numérique ou via `−/+` sur les répétitions, secondes et charges de lest.
-   - Accès rapide à **`Guide & Schéma`** (nom standardisé, schéma SVG 2 étapes y compris échauffements, préhab et abdos, lien démo vidéo, checklist *Rep Clean*) et **`Changer`** (clips récents, analyse IA, swap, bascule **Actif / En réserve** dans le Focus Pool, retrait du jour).
+   - **Navigation fluide** : rail d'exercices principaux, boutons *Précédent / Suivant* et **glissement horizontal au doigt** (swipe) sur la carte active, plus bouton **`+ Exo`** (filtré par défaut sur le **Focus Pool**, avec bascule vers les **70 exercices** du catalogue).
+   - Validation rapide avec retour haptique discret, bouton **`Tout cocher / Tout décocher`** pour les séries de travail, et saisie directe au clavier numérique ou via `−/+` sur les répétitions, secondes et charges de lest.
+   - Badges contextuels (`Deload`, `% 1RM`, `Variante auto`), accès rapide à **`Guide & Schéma`** (nom standardisé, schéma SVG 2 étapes y compris échauffements, préhab et abdos, lien démo vidéo, checklist *Rep Clean*) et **`Changer`** (clips récents, analyse IA, swap, bascule **Actif / En réserve** dans le Focus Pool, retrait du jour).
    - **Chronos intégrés** : repos automatique, maintien isométrique et intervalle `30s / 10s`.
 3. **Bilan de fin de séance** : résumé chiffré, durée éditable au clavier ou via raccourcis, bouton **`Dicter à l'IA ce que j'ai fait`**, difficulté perçue globale et notes vocales.
 

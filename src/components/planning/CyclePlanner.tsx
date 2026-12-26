@@ -1,14 +1,17 @@
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  BatteryCharging,
   CalendarDays,
+  Check,
   GripVertical,
   Minus,
   Mountain,
   Plus,
   RefreshCw,
+  RotateCcw,
   SlidersHorizontal,
   Slash,
   Sparkles,
@@ -19,27 +22,37 @@ import {
   validateTrainingCycle,
   type TodayCycleInfo,
 } from '../../domain/cycle.js';
+import type { CycleDiffKind, CycleRefreshPreview } from '../../domain/cycle-progression.js';
+import type { DeloadEvaluation } from '../../domain/autoregulation.js';
 import type {
   ClimbingLog,
-  CycleAdaptationMode,
+  CycleBaselineSnapshot,
   CycleSlot,
   TrainingCycle,
   WorkoutTemplate,
 } from '../../domain/schemas.js';
-import { Badge, Button, Card, SectionHeader } from '../ui/Primitives.tsx';
+import { usePointerReorder } from '../../lib/use-pointer-reorder.ts';
+import { Badge, Button, Card, SectionHeader, Sheet } from '../ui/Primitives.tsx';
 
 interface CyclePlannerProps {
   cycle: TrainingCycle;
   todayCycleInfo: TodayCycleInfo;
   templates: WorkoutTemplate[];
   climbingLogs: ClimbingLog[];
+  activeBaseline: CycleBaselineSnapshot;
+  hasPreviousBaseline: boolean;
+  previousBaselineLabel?: string;
+  deloadStatus: DeloadEvaluation;
+  tendonAlertsCount: number;
   onMoveDay: (fromIdx: number, toIdx: number) => Promise<boolean> | void;
   onAssignSlot: (dayIndex: number, slotPatch: Partial<CycleSlot>) => Promise<boolean> | void;
   onResizeCycle: (newLengthDays: number) => Promise<boolean> | void;
   onRemoveDay: (dayIndex: number) => Promise<boolean> | void;
   onSetTodayIndex: (dayIndex: number) => Promise<boolean> | void;
-  onSetAdaptationMode: (mode: CycleAdaptationMode) => Promise<boolean> | void;
   onOptimize: () => Promise<boolean> | void;
+  onPreviewRefresh: (options?: { forceDeload?: boolean }) => CycleRefreshPreview;
+  onApplyRefresh: (preview: CycleRefreshPreview, selectedKeys?: string[]) => Promise<boolean>;
+  onRevertPreviousBaseline: () => Promise<boolean>;
   onEditTemplate: (templateId: string) => void;
   onOpenTemplatesTab: () => void;
   onAskAiToAdaptCycle: () => void;
@@ -51,45 +64,64 @@ const LENGTH_PRESETS = [
   { days: 14, label: '14 j (2 sem.)' },
 ] as const;
 
-interface RowSnapshot {
-  top: number;
-  height: number;
-  midY: number;
-}
+const DIFF_META: Record<CycleDiffKind, { label: string; tone: 'accent' | 'ok' | 'warn' | 'skill' | 'neutral' }> = {
+  upgrade_variant: { label: 'Variante +', tone: 'skill' },
+  load_up: { label: 'Charge +', tone: 'accent' },
+  reps_up: { label: 'Reps / Hold +', tone: 'ok' },
+  deload: { label: 'Deload', tone: 'warn' },
+  protect: { label: 'Protection', tone: 'warn' },
+  keep: { label: 'Maintien', tone: 'neutral' },
+};
 
 export function CyclePlanner({
   cycle,
   todayCycleInfo,
   templates,
   climbingLogs,
+  activeBaseline,
+  hasPreviousBaseline,
+  previousBaselineLabel,
+  deloadStatus,
+  tendonAlertsCount,
   onMoveDay,
   onAssignSlot,
   onResizeCycle,
   onRemoveDay,
   onSetTodayIndex,
-  onSetAdaptationMode,
   onOptimize,
+  onPreviewRefresh,
+  onApplyRefresh,
+  onRevertPreviousBaseline,
   onEditTemplate,
   onOpenTemplatesTab,
   onAskAiToAdaptCycle,
 }: CyclePlannerProps) {
   const [editingDayIdx, setEditingDayIdx] = useState<number | null>(null);
-  const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
-  const [targetInsertIdx, setTargetInsertIdx] = useState<number | null>(null);
-  const [dragOffsetY, setDragOffsetY] = useState(0);
-  const [rowPitch, setRowPitch] = useState(70);
   const [busy, setBusy] = useState(false);
+  const [refreshPreview, setRefreshPreview] = useState<CycleRefreshPreview | null>(null);
+  const [selectedDiffKeys, setSelectedDiffKeys] = useState<Set<string>>(new Set());
 
-  const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const listRef = useRef<HTMLDivElement | null>(null);
-  const dragStateRef = useRef<{
-    sourceIdx: number;
-    startClientY: number;
-    origMidY: number;
-    snapshots: RowSnapshot[];
-    pitch: number;
-    targetIdx: number;
-  } | null>(null);
+  const {
+    listRef,
+    rowRefs,
+    draggingIdx,
+    targetInsertIdx,
+    indicatorTopPx,
+    getItemStyle,
+    getHandleProps,
+  } = usePointerReorder({
+    itemCount: cycle.slots.length,
+    disabled: busy,
+    onDragStart: () => setEditingDayIdx(null),
+    onMove: async (fromIdx, toIdx) => {
+      setBusy(true);
+      try {
+        await onMoveDay(fromIdx, toIdx);
+      } finally {
+        setBusy(false);
+      }
+    },
+  });
 
   const templateMap = useMemo(
     () => new Map(templates.map((t) => [t.id, t])),
@@ -101,102 +133,7 @@ export function CyclePlanner({
     [cycle, templates, climbingLogs],
   );
 
-  function handleHandlePointerDown(e: ReactPointerEvent<HTMLButtonElement>, dayIndex: number) {
-    if (busy) return;
-    e.stopPropagation();
-
-    const snapshots: RowSnapshot[] = cycle.slots.map((_, idx) => {
-      const el = rowRefs.current[idx];
-      if (!el) return { top: 0, height: 62, midY: idx * 70 + 31 };
-      const rect = el.getBoundingClientRect();
-      return {
-        top: rect.top,
-        height: rect.height,
-        midY: rect.top + rect.height / 2,
-      };
-    });
-
-    const firstHeight = snapshots[dayIndex]?.height ?? 62;
-    const measuredPitch =
-      snapshots.length >= 2 && snapshots[1].top > snapshots[0].top
-        ? snapshots[1].top - snapshots[0].top
-        : firstHeight + 8;
-
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragStateRef.current = {
-      sourceIdx: dayIndex,
-      startClientY: e.clientY,
-      origMidY: snapshots[dayIndex]?.midY ?? e.clientY,
-      snapshots,
-      pitch: measuredPitch,
-      targetIdx: dayIndex,
-    };
-
-    setEditingDayIdx(null);
-    setRowPitch(measuredPitch);
-    setDragOffsetY(0);
-    setDraggingIdx(dayIndex);
-    setTargetInsertIdx(dayIndex);
-
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      try {
-        navigator.vibrate(10);
-      } catch {
-        // Ignore vibration permission errors.
-      }
-    }
-  }
-
-  function handleHandlePointerMove(e: ReactPointerEvent<HTMLButtonElement>) {
-    const state = dragStateRef.current;
-    if (!state) return;
-
-    const deltaY = e.clientY - state.startClientY;
-    const draggedCenterY = state.origMidY + deltaY;
-
-    let nextIdx = state.snapshots.length - 1;
-    for (let i = 0; i < state.snapshots.length; i += 1) {
-      if (draggedCenterY < state.snapshots[i].midY) {
-        nextIdx = i;
-        break;
-      }
-    }
-    const clampedIdx = Math.max(0, Math.min(state.snapshots.length - 1, nextIdx));
-    state.targetIdx = clampedIdx;
-    setDragOffsetY(deltaY);
-    setTargetInsertIdx(clampedIdx);
-  }
-
-  async function handleHandlePointerUp(e: ReactPointerEvent<HTMLButtonElement>) {
-    const state = dragStateRef.current;
-    if (!state) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    const fromIdx = state.sourceIdx;
-    const toIdx = state.targetIdx;
-
-    dragStateRef.current = null;
-    setDraggingIdx(null);
-    setTargetInsertIdx(null);
-    setDragOffsetY(0);
-
-    if (toIdx !== fromIdx) {
-      setBusy(true);
-      try {
-        await onMoveDay(fromIdx, toIdx);
-      } finally {
-        setBusy(false);
-      }
-    }
-  }
-
-  function handleHandlePointerCancel() {
-    dragStateRef.current = null;
-    setDraggingIdx(null);
-    setTargetInsertIdx(null);
-    setDragOffsetY(0);
-  }
+  const suggestDeload = deloadStatus.shouldRecommendDeload || tendonAlertsCount >= 2;
 
   async function runBusy(fn: () => Promise<boolean | void> | void) {
     setBusy(true);
@@ -207,22 +144,44 @@ export function CyclePlanner({
     }
   }
 
-  const modeLabel = cycle.adaptationMode === 'auto' ? 'Auto-adaptatif' : 'Manuel (fixe)';
+  function openRefreshModal(forceDeload: boolean) {
+    const preview = onPreviewRefresh({ forceDeload });
+    setRefreshPreview(preview);
+    setSelectedDiffKeys(new Set(preview.diffs.map((d) => d.key)));
+  }
 
-  const indicatorTopPx = (() => {
-    const state = dragStateRef.current;
-    if (draggingIdx === null || targetInsertIdx === null || !state || !listRef.current) {
-      return null;
+  function toggleDiffKey(key: string) {
+    setSelectedDiffKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  async function handleConfirmRefresh() {
+    if (!refreshPreview) return;
+    setBusy(true);
+    try {
+      const ok = await onApplyRefresh(
+        refreshPreview,
+        refreshPreview.diffs.length > 0 ? Array.from(selectedDiffKeys) : undefined,
+      );
+      if (ok) {
+        setRefreshPreview(null);
+      }
+    } finally {
+      setBusy(false);
     }
-    const listTop = listRef.current.getBoundingClientRect().top;
-    if (targetInsertIdx === draggingIdx) return null;
-    if (targetInsertIdx > draggingIdx) {
-      const targetSnap = state.snapshots[targetInsertIdx];
-      return targetSnap ? targetSnap.top - listTop + targetSnap.height + 2 : null;
+  }
+
+  function jumpToDay(dayIndex: number) {
+    setEditingDayIdx((prev) => (prev === dayIndex ? null : dayIndex));
+    const el = rowRefs.current[dayIndex];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-    const targetSnap = state.snapshots[targetInsertIdx];
-    return targetSnap ? targetSnap.top - listTop - 5 : null;
-  })();
+  }
 
   return (
     <Card id="cycle-planner-card" className="surface-card space-y-4">
@@ -231,7 +190,7 @@ export function CyclePlanner({
         subtitle={
           draggingIdx !== null && targetInsertIdx !== null
             ? `Déplacer J${draggingIdx + 1} → position J${targetInsertIdx + 1}`
-            : `${cycle.slots.length} jours · ${modeLabel} · glisse pour réinsérer`
+            : `${cycle.slots.length} jours · glisse un jour entre deux autres`
         }
         action={
           <div className="flex shrink-0 items-center gap-1.5">
@@ -259,48 +218,128 @@ export function CyclePlanner({
         }
       />
 
-      {/* Adaptation Mode Toggle */}
+      {/* Cycle Progression & Rolling Baseline Card */}
       <div
-        className="space-y-1.5 rounded-2xl border p-2.5"
-        style={{ backgroundColor: 'var(--surface-muted)', borderColor: 'var(--border)' }}
+        id="cycle-progression-card"
+        className="space-y-3 rounded-2xl border p-3"
+        style={{
+          backgroundColor: activeBaseline.isDeload ? 'var(--warn-soft)' : 'var(--surface-muted)',
+          borderColor: activeBaseline.isDeload ? 'var(--warn)' : 'var(--border)',
+        }}
       >
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            id="cycle-mode-auto"
-            type="button"
-            disabled={busy}
-            aria-pressed={cycle.adaptationMode === 'auto'}
-            onClick={() => void runBusy(() => onSetAdaptationMode('auto'))}
-            className="min-h-[48px] rounded-xl border px-2 text-xs font-extrabold transition-colors"
-            style={{
-              backgroundColor: cycle.adaptationMode === 'auto' ? 'var(--accent)' : 'var(--surface)',
-              borderColor: cycle.adaptationMode === 'auto' ? 'var(--accent)' : 'var(--border)',
-              color: cycle.adaptationMode === 'auto' ? 'var(--accent-ink)' : 'var(--ink-secondary)',
-            }}
-          >
-            Auto-adaptatif
-          </button>
-          <button
-            id="cycle-mode-manual"
-            type="button"
-            disabled={busy}
-            aria-pressed={cycle.adaptationMode === 'manual'}
-            onClick={() => void runBusy(() => onSetAdaptationMode('manual'))}
-            className="min-h-[48px] rounded-xl border px-2 text-xs font-extrabold transition-colors"
-            style={{
-              backgroundColor: cycle.adaptationMode === 'manual' ? 'var(--skill)' : 'var(--surface)',
-              borderColor: cycle.adaptationMode === 'manual' ? 'var(--skill)' : 'var(--border)',
-              color: cycle.adaptationMode === 'manual' ? '#090b0e' : 'var(--ink-secondary)',
-            }}
-          >
-            Manuel (fixe)
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-extrabold" style={{ color: 'var(--ink)' }}>
+                {activeBaseline.label}
+              </span>
+              <Badge tone={activeBaseline.isDeload ? 'warn' : 'ok'}>
+                {activeBaseline.isDeload ? 'Deload actif' : 'Base stable'}
+              </Badge>
+            </div>
+            <p className="font-mono-num mt-0.5 text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
+              1RM strict estimés : Pull {activeBaseline.estimatedPull1RMKg} kg · Dips {activeBaseline.estimatedDip1RMKg} kg
+            </p>
+          </div>
         </div>
-        <p className="px-1 text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
-          {cycle.adaptationMode === 'auto'
-            ? 'Ajuste automatiquement charges, répétitions, décharge et fatigue tendineuse à partir de tes séances types.'
-            : 'Suit exactement les séries, répétitions, charges et repos définis dans tes séances types (seul le matériel s’adapte).'}
+
+        {suggestDeload && !activeBaseline.isDeload ? (
+          <div
+            className="flex items-start gap-2 rounded-xl border px-2.5 py-2 text-[11px] font-semibold leading-snug"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--warn)',
+              color: 'var(--warn)',
+            }}
+          >
+            <BatteryCharging size={14} className="mt-0.5 shrink-0" />
+            <span>
+              Deload conseillé : {deloadStatus.shouldRecommendDeload ? deloadStatus.message : `${tendonAlertsCount} zones tendineuses en vigilance.`}
+            </span>
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <Button
+            id="cycle-refresh-perfs-btn"
+            variant="primary"
+            disabled={busy}
+            className="px-3 text-xs"
+            onClick={() => openRefreshModal(false)}
+          >
+            <RefreshCw size={14} />
+            Actualiser selon perfs
+          </Button>
+          <Button
+            id="cycle-deload-btn"
+            variant={suggestDeload && !activeBaseline.isDeload ? 'skill' : 'secondary'}
+            disabled={busy}
+            className="px-3 text-xs"
+            onClick={() => openRefreshModal(true)}
+          >
+            <BatteryCharging size={14} />
+            {suggestDeload && !activeBaseline.isDeload ? 'Deload conseillé' : 'Option Deload'}
+          </Button>
+        </div>
+
+        {hasPreviousBaseline ? (
+          <Button
+            id="cycle-revert-prev-btn"
+            variant="ghost"
+            fullWidth
+            disabled={busy}
+            className="px-3 text-xs"
+            onClick={() => void runBusy(onRevertPreviousBaseline)}
+          >
+            <RotateCcw size={14} />
+            Revenir au cycle précédent
+            {previousBaselineLabel ? ` (${previousBaselineLabel})` : ''}
+          </Button>
+        ) : null}
+
+        <p className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
+          Tes séances gardent cette base tant que tu n’actualises pas. Une actualisation validée remplace la base précédente.
         </p>
+      </div>
+
+      {/* Horizontal quick-jump strip */}
+      <div
+        id="cycle-quick-strip"
+        className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar"
+        aria-label="Accès rapide aux jours du cycle"
+      >
+        {cycle.slots.map((slot, idx) => {
+          const isToday = idx === todayCycleInfo.dayIndex;
+          const isSelected = editingDayIdx === idx;
+          const chipLabel = getCycleDayDisplayLabel(cycle, idx).badge;
+          return (
+            <button
+              key={`strip-${slot.id}`}
+              type="button"
+              onClick={() => jumpToDay(idx)}
+              className="font-mono-num flex min-h-[42px] shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-extrabold whitespace-nowrap transition-colors"
+              style={{
+                backgroundColor: isSelected
+                  ? 'var(--skill)'
+                  : isToday
+                    ? 'var(--accent)'
+                    : 'var(--surface-muted)',
+                borderColor: isSelected
+                  ? 'var(--skill)'
+                  : isToday
+                    ? 'var(--accent)'
+                    : 'var(--border)',
+                color: isSelected
+                  ? '#090b0e'
+                  : isToday
+                    ? 'var(--accent-ink)'
+                    : 'var(--ink-secondary)',
+              }}
+            >
+              {chipLabel}
+            </button>
+          );
+        })}
       </div>
 
       {/* Cycle Length Selector */}
@@ -430,10 +469,7 @@ export function CyclePlanner({
             className="pointer-events-none absolute right-2 left-2 z-20 flex items-center"
             style={{ top: `${indicatorTopPx}px` }}
           >
-            <span
-              className="h-2.5 w-2.5 rounded-full"
-              style={{ backgroundColor: 'var(--accent)' }}
-            />
+            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
             <span
               className="h-[3px] flex-1 rounded-full"
               style={{
@@ -441,10 +477,7 @@ export function CyclePlanner({
                 boxShadow: '0 0 10px var(--accent)',
               }}
             />
-            <span
-              className="h-2.5 w-2.5 rounded-full"
-              style={{ backgroundColor: 'var(--accent)' }}
-            />
+            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
           </div>
         ) : null}
 
@@ -454,23 +487,6 @@ export function CyclePlanner({
           const tpl = slot.kind === 'template' && slot.templateId ? templateMap.get(slot.templateId) : undefined;
           const isEditing = editingDayIdx === dayIndex && draggingIdx === null;
           const isDraggingSource = draggingIdx === dayIndex;
-
-          let shiftY = 0;
-          if (draggingIdx !== null && targetInsertIdx !== null && !isDraggingSource) {
-            if (
-              targetInsertIdx > draggingIdx &&
-              dayIndex > draggingIdx &&
-              dayIndex <= targetInsertIdx
-            ) {
-              shiftY = -rowPitch;
-            } else if (
-              targetInsertIdx < draggingIdx &&
-              dayIndex >= targetInsertIdx &&
-              dayIndex < draggingIdx
-            ) {
-              shiftY = rowPitch;
-            }
-          }
 
           const title = slot.unavailable
             ? 'Indisponible'
@@ -505,19 +521,7 @@ export function CyclePlanner({
                 rowRefs.current[dayIndex] = el;
               }}
               data-cycle-day-index={dayIndex}
-              style={{
-                position: isDraggingSource ? 'relative' : 'static',
-                zIndex: isDraggingSource ? 30 : 1,
-                transform: isDraggingSource
-                  ? `translate3d(0, ${dragOffsetY}px, 0) scale(1.025)`
-                  : `translate3d(0, ${shiftY}px, 0)`,
-                transition: isDraggingSource
-                  ? 'box-shadow 150ms ease, border-color 150ms ease'
-                  : draggingIdx !== null
-                    ? 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
-                    : undefined,
-                willChange: draggingIdx !== null ? 'transform' : undefined,
-              }}
+              style={getItemStyle(dayIndex)}
             >
               <div
                 className="flex min-h-[62px] w-full items-center rounded-2xl border"
@@ -541,10 +545,7 @@ export function CyclePlanner({
                   id={`cycle-day-drag-${dayIndex}`}
                   type="button"
                   aria-label={`Glisser ${dayLabel.badge} entre deux jours`}
-                  onPointerDown={(e) => handleHandlePointerDown(e, dayIndex)}
-                  onPointerMove={handleHandlePointerMove}
-                  onPointerUp={(e) => void handleHandlePointerUp(e)}
-                  onPointerCancel={handleHandlePointerCancel}
+                  {...getHandleProps(dayIndex)}
                   className="flex h-[58px] w-12 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
                   style={{ color: isDraggingSource ? 'var(--accent)' : 'var(--muted)' }}
                 >
@@ -782,6 +783,151 @@ export function CyclePlanner({
           );
         })}
       </div>
+
+      {/* Refresh / Deload Preview Sheet */}
+      <Sheet
+        id="cycle-refresh-preview-sheet"
+        open={Boolean(refreshPreview)}
+        onClose={() => setRefreshPreview(null)}
+        title={
+          refreshPreview?.nextBaseline.isDeload
+            ? 'Passer en Cycle Deload'
+            : 'Actualiser selon tes perfs'
+        }
+        subtitle={
+          refreshPreview
+            ? `${refreshPreview.sessionsAnalyzedCount} séance(s) récente(s) analysée(s) · coche ce que tu veux appliquer.`
+            : undefined
+        }
+      >
+        {refreshPreview ? (
+          <div className="space-y-4">
+            {refreshPreview.deloadRecommended && !refreshPreview.nextBaseline.isDeload ? (
+              <div
+                className="flex items-start gap-2 rounded-2xl border p-3 text-xs font-semibold"
+                style={{
+                  backgroundColor: 'var(--warn-soft)',
+                  borderColor: 'var(--warn)',
+                  color: 'var(--warn)',
+                }}
+              >
+                <BatteryCharging size={16} className="mt-0.5 shrink-0" />
+                <span>
+                  Deload recommandé ({refreshPreview.deloadReason}). Tu peux activer l’option Deload à la place si tu ressens de la fatigue.
+                </span>
+              </div>
+            ) : null}
+
+            <div
+              className="rounded-2xl border p-3 text-xs"
+              style={{ backgroundColor: 'var(--surface-muted)', borderColor: 'var(--border)' }}
+            >
+              <p className="font-extrabold" style={{ color: 'var(--ink)' }}>
+                1RM strict estimés : Pull {activeBaseline.estimatedPull1RMKg} → {refreshPreview.nextBaseline.estimatedPull1RMKg} kg · Dips {activeBaseline.estimatedDip1RMKg} → {refreshPreview.nextBaseline.estimatedDip1RMKg} kg
+              </p>
+              <p className="mt-1 text-[11px]" style={{ color: 'var(--muted)' }}>
+                La base actuelle ({activeBaseline.label}) deviendra la base de retour rapide.
+              </p>
+            </div>
+
+            {refreshPreview.diffs.length === 0 ? (
+              <div
+                className="rounded-2xl border p-4 text-center text-xs font-semibold"
+                style={{
+                  backgroundColor: 'var(--surface-elevated)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--muted)',
+                }}
+              >
+                Aucun palier supérieur détecté pour l’instant. Tu peux quand même consolider la nouvelle base ou activer un Deload.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-bold" style={{ color: 'var(--muted)' }}>
+                  <span>Ajustements proposés ({selectedDiffKeys.size}/{refreshPreview.diffs.length})</span>
+                  <button
+                    type="button"
+                    className="underline"
+                    style={{ color: 'var(--skill)' }}
+                    onClick={() =>
+                      setSelectedDiffKeys(
+                        selectedDiffKeys.size === refreshPreview.diffs.length
+                          ? new Set()
+                          : new Set(refreshPreview.diffs.map((d) => d.key)),
+                      )
+                    }
+                  >
+                    {selectedDiffKeys.size === refreshPreview.diffs.length ? 'Tout décocher' : 'Tout cocher'}
+                  </button>
+                </div>
+
+                {refreshPreview.diffs.map((diff) => {
+                  const checked = selectedDiffKeys.has(diff.key);
+                  const meta = DIFF_META[diff.kind];
+                  return (
+                    <button
+                      key={diff.key}
+                      type="button"
+                      aria-pressed={checked}
+                      onClick={() => toggleDiffKey(diff.key)}
+                      className="flex min-h-[56px] w-full items-start gap-3 rounded-2xl border p-3 text-left transition-colors"
+                      style={{
+                        backgroundColor: checked ? 'var(--surface-elevated)' : 'var(--surface-muted)',
+                        borderColor: checked ? 'var(--accent)' : 'var(--border)',
+                        opacity: checked ? 1 : 0.65,
+                      }}
+                    >
+                      <span
+                        className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border"
+                        style={{
+                          backgroundColor: checked ? 'var(--accent)' : 'var(--surface)',
+                          borderColor: checked ? 'var(--accent)' : 'var(--border)',
+                          color: 'var(--accent-ink)',
+                        }}
+                      >
+                        {checked ? <Check size={14} strokeWidth={3} /> : null}
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-xs font-extrabold" style={{ color: 'var(--ink)' }}>
+                            {diff.title}
+                          </span>
+                          <Badge tone={meta.tone}>{meta.label}</Badge>
+                        </div>
+                        <p className="font-mono-num text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                          {diff.beforeText} → <strong>{diff.afterText}</strong>
+                        </p>
+                        <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                          {diff.reason}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="space-y-2 pt-1">
+              <Button
+                id="cycle-apply-refresh-btn"
+                variant="primary"
+                size="lg"
+                fullWidth
+                disabled={busy}
+                onClick={() => void handleConfirmRefresh()}
+              >
+                <Check size={18} />
+                {refreshPreview.nextBaseline.isDeload
+                  ? 'Appliquer le Cycle Deload'
+                  : 'Appliquer l’actualisation'}
+              </Button>
+              <Button variant="ghost" fullWidth onClick={() => setRefreshPreview(null)}>
+                Annuler
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Sheet>
     </Card>
   );
 }

@@ -1,5 +1,12 @@
 import { computeCheckinMode, computeTendonTrafficLight } from './autoregulation.js';
 import { generateWarmupSets, roundToIncrement } from './calculators.js';
+import {
+  PROGRESSION_FAMILY_LABELS,
+  computeWeightedTargetFromPercent1RM,
+  getPrescriptionKeyForBlock,
+  isDipWeightedExercise,
+  isPullWeightedExercise,
+} from './cycle-progression.js';
 import { computeSkillProgression, computeWeightedProgression } from './progression.js';
 import { WorkoutSessionSchema } from './schemas.js';
 import { resolveExerciseForEquipment } from './substitution.js';
@@ -8,11 +15,13 @@ import type {
   AthleteProfile,
   BonusModule,
   ClimbingLog,
+  CycleBaselineSnapshot,
   EquipmentProfile,
   Exercise,
   ExercisePreference,
   ParsedWorkoutLogResult,
   PlannedExerciseBlock,
+  ProgressionFamily,
   ReadinessMode,
   SessionType,
   TempoOrPauseTag,
@@ -74,6 +83,9 @@ interface ExerciseBlueprint {
   setsOverride?: number;
   repsOrSecOverride?: number;
   targetLoadKgOverride?: number;
+  adaptiveVariant?: boolean;
+  progressionFamily?: ProgressionFamily;
+  loadPercent1RM?: number;
   cuePrefix?: string;
   exactCue?: string;
   circuitGroupId?: string;
@@ -605,6 +617,7 @@ export interface GenerateWorkoutSessionParams {
   activeExerciseIds?: string[];
   absFinisherMode?: AbsFinisherMode;
   autoAdapt?: boolean;
+  cycleBaseline?: CycleBaselineSnapshot;
 }
 
 function makeAbsFinisherBlocks(
@@ -752,6 +765,7 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
     activeExerciseIds,
     absFinisherMode,
     autoAdapt = true,
+    cycleBaseline,
   } = params;
 
   const referenceIso = activeCheckin?.loggedAt ?? `${scheduledDate}T12:00:00.000Z`;
@@ -802,6 +816,9 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
         repsOrSecOverride: block.repsOrSec,
         restSecOverride: block.restSec,
         targetLoadKgOverride: block.targetLoadKg,
+        adaptiveVariant: block.adaptiveVariant,
+        progressionFamily: block.progressionFamily,
+        loadPercent1RM: block.loadPercent1RM,
         exactCue: block.cue,
         circuitGroupId: block.circuitGroupId,
         circuitLabel: block.circuitLabel,
@@ -821,16 +838,31 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
   const exercises: PlannedExerciseBlock[] = [];
   const usedIdsInSection = new Set<string>();
   const minInc = equipmentProfile.minPlateIncrementKg;
-  const isDeload = profile.deloadActive;
+  const isDeload = cycleBaseline ? cycleBaseline.isDeload || profile.deloadActive : profile.deloadActive;
 
   blueprints.forEach((blueprint, bpIdx) => {
+    const prescriptionKey = getPrescriptionKeyForBlock(blueprint);
+    const baselineRx =
+      template && cycleBaseline
+        ? cycleBaseline.prescriptions[prescriptionKey] ??
+          cycleBaseline.prescriptions[blueprint.exerciseId]
+        : undefined;
+
+    const requestedExerciseId =
+      blueprint.adaptiveVariant &&
+      baselineRx?.resolvedExerciseId &&
+      catalog.some((entry) => entry.id === baselineRx.resolvedExerciseId)
+        ? baselineRx.resolvedExerciseId
+        : blueprint.exerciseId;
+
+    // Never silently substitute explicit user template exercises due to tendons — only for equipment unavailability or explicit session swaps.
     const resolved = resolveExerciseForEquipment(
-      blueprint.exerciseId,
+      requestedExerciseId,
       catalog,
       equipmentProfile,
       preferences,
       sessionSwaps,
-      blueprint.section === 'warmup' ? [] : avoidTendons,
+      blueprint.section === 'warmup' || Boolean(template) ? [] : avoidTendons,
       activeExerciseIds,
     );
 
@@ -845,9 +877,9 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
       return;
     }
 
-    // Prevent identical duplicates within the same section after fallback substitution (unless distinct circuit stations).
+    // Prevent identical duplicates within auto-generated sections, but preserve every explicit block in user templates.
     const dedupKey = `${blueprint.section}:${blueprint.circuitGroupId ?? ''}:${ex.id}`;
-    if (usedIdsInSection.has(dedupKey)) {
+    if (!template && usedIdsInSection.has(dedupKey)) {
       return;
     }
     usedIdsInSection.add(dedupKey);
@@ -871,8 +903,82 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
           : `Viser ${ex.repRangeMin}–${ex.repRangeMax}${ex.metricType === 'isometric_sec' ? ' s' : ' reps'} propres sans échec.`);
 
     const hasBeltPlates = equipmentProfile.availableEquipment.includes('dip_belt_plates');
+    let usedBaselineSetsMultiplier: number | undefined;
 
-    if (ex.metricType === 'weighted_reps') {
+    if (template && cycleBaseline) {
+      usedBaselineSetsMultiplier = baselineRx?.setsMultiplier;
+      const cueParts: string[] = [];
+      if (blueprint.exactCue) cueParts.push(blueprint.exactCue);
+      if (isDeload) {
+        cueParts.push('Cycle Deload (-15 % / -40 % vol.)');
+      } else if (blueprint.adaptiveVariant && blueprint.progressionFamily) {
+        cueParts.push(`Variante auto · ${PROGRESSION_FAMILY_LABELS[blueprint.progressionFamily]}`);
+      }
+
+      if (ex.metricType === 'weighted_reps') {
+        if (!hasBeltPlates) {
+          targetLoadKg = 0;
+          targetRepsOrSec = baselineRx?.targetRepsOrSec ?? blueprint.repsOrSecOverride ?? ex.repRangeMin;
+          tempoTag = ex.category === 'weighted_dip' ? 'pause_bottom_1s' : 'pause_top_1s';
+          cueParts.push('Sans ceinture de lest : exécution stricte poids de corps.');
+        } else if (blueprint.loadPercent1RM) {
+          const ref1RM = isDipWeightedExercise(ex.id)
+            ? cycleBaseline.estimatedDip1RMKg
+            : isPullWeightedExercise(ex.id)
+              ? cycleBaseline.estimatedPull1RMKg
+              : 0;
+          const pctCalc =
+            ref1RM > 0
+              ? computeWeightedTargetFromPercent1RM(ref1RM, blueprint.loadPercent1RM, minInc)
+              : null;
+          const rawLoad =
+            baselineRx?.targetLoadKg !== undefined
+              ? baselineRx.targetLoadKg
+              : pctCalc?.loadKg ?? blueprint.targetLoadKgOverride ?? DEFAULT_WEIGHTED_LOAD_KG[ex.id] ?? 0;
+          targetLoadKg =
+            isDeload && !cycleBaseline.isDeload && rawLoad > 0
+              ? Math.max(0, roundToIncrement(rawLoad * 0.85, minInc))
+              : roundToIncrement(rawLoad, minInc);
+          targetRepsOrSec =
+            baselineRx?.targetRepsOrSec ?? pctCalc?.targetReps ?? blueprint.repsOrSecOverride ?? ex.repRangeMin;
+          tempoTag = baselineRx?.tempoOrPauseTag ?? 'standard';
+          if (!isDeload) {
+            cueParts.push(`${blueprint.loadPercent1RM} % 1RM · Base stable`);
+          }
+        } else {
+          const rawLoad =
+            baselineRx?.targetLoadKg ?? blueprint.targetLoadKgOverride ?? DEFAULT_WEIGHTED_LOAD_KG[ex.id] ?? 0;
+          targetLoadKg =
+            isDeload && !cycleBaseline.isDeload && rawLoad > 0
+              ? Math.max(0, roundToIncrement(rawLoad * 0.85, minInc))
+              : roundToIncrement(rawLoad, minInc);
+          targetRepsOrSec = baselineRx?.targetRepsOrSec ?? blueprint.repsOrSecOverride ?? ex.repRangeMin;
+          tempoTag = baselineRx?.tempoOrPauseTag ?? 'standard';
+          if (!isDeload && cueParts.length === 0) cueParts.push('Base de cycle stable.');
+        }
+      } else {
+        const rawReps =
+          blueprint.circuitMode === 'interval_30_10'
+            ? blueprint.circuitWorkSec ?? blueprint.repsOrSecOverride ?? 30
+            : baselineRx?.targetRepsOrSec ??
+              blueprint.repsOrSecOverride ??
+              (ex.metricType === 'isometric_sec'
+                ? Math.round((ex.repRangeMin + ex.repRangeMax) / 2)
+                : ex.repRangeMin);
+        targetRepsOrSec =
+          isDeload && !cycleBaseline.isDeload && blueprint.section !== 'warmup'
+            ? Math.max(1, Math.round(rawReps * 0.85))
+            : rawReps;
+        tempoTag =
+          baselineRx?.tempoOrPauseTag ??
+          (ex.metricType === 'isometric_sec' ? 'strict_iso' : 'standard');
+        if (!isDeload && cueParts.length === 0) cueParts.push('Base de cycle stable.');
+      }
+
+      if (cueParts.length > 0) {
+        progressionCue = cueParts.join(' · ');
+      }
+    } else if (ex.metricType === 'weighted_reps') {
       if (!hasBeltPlates) {
         targetLoadKg = 0;
         targetRepsOrSec = blueprint.repsOrSecOverride ?? ex.repRangeMin;
@@ -983,23 +1089,36 @@ export function generateWorkoutSession(params: GenerateWorkoutSessionParams): Wo
     targetLoadKg = Math.max(0, Math.min(200, targetLoadKg));
     targetRepsOrSec = clampInt(targetRepsOrSec, 1, 300);
 
-    const baseWorkingCount = !autoAdapt
-      ? blueprint.setsOverride ?? ex.defaultSets
-      : blueprint.setsOverride
+    const baseWorkingCount =
+      template && cycleBaseline
         ? blueprint.circuitMode === 'interval_30_10'
-          ? blueprint.circuitRounds ?? blueprint.setsOverride
-          : isDeload
-            ? Math.max(1, Math.round(blueprint.setsOverride * 0.6))
-            : mode === 'protection' && blueprint.section !== 'accessory_core_prehab'
-              ? Math.max(1, Math.round(blueprint.setsOverride * 0.75))
-              : blueprint.setsOverride
-        : adjustWorkingSetsCount(
-            ex,
-            blueprint.section,
-            profile.activeBlock,
-            mode,
-            isDeload,
-          );
+          ? blueprint.circuitRounds ?? blueprint.setsOverride ?? ex.defaultSets
+          : isDeload && blueprint.section !== 'warmup'
+            ? Math.max(
+                1,
+                Math.round(
+                  (blueprint.setsOverride ?? ex.defaultSets) *
+                    (usedBaselineSetsMultiplier ?? 0.6),
+                ),
+              )
+            : blueprint.setsOverride ?? ex.defaultSets
+        : !autoAdapt
+          ? blueprint.setsOverride ?? ex.defaultSets
+          : blueprint.setsOverride
+            ? blueprint.circuitMode === 'interval_30_10'
+              ? blueprint.circuitRounds ?? blueprint.setsOverride
+              : isDeload
+                ? Math.max(1, Math.round(blueprint.setsOverride * 0.6))
+                : mode === 'protection' && blueprint.section !== 'accessory_core_prehab'
+                  ? Math.max(1, Math.round(blueprint.setsOverride * 0.75))
+                  : blueprint.setsOverride
+            : adjustWorkingSetsCount(
+                ex,
+                blueprint.section,
+                profile.activeBlock,
+                mode,
+                isDeload,
+              );
     const workingCount = clampInt(baseWorkingCount, 1, 8);
 
     const sets: WorkoutSet[] = [];

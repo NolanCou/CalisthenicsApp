@@ -42,6 +42,13 @@ export function SetupPage({
     activeCheckin,
     climbingLogs,
     deloadStatus,
+    tendonSummary,
+    activeCycleBaseline,
+    hasPreviousCycleBaseline,
+    previousCycleBaselineLabel,
+    previewCycleRefresh,
+    applyCycleRefresh,
+    revertCycleToPreviousBaseline,
     switchBlock,
     switchEquipmentProfile,
     saveCustomEquipmentProfile,
@@ -51,7 +58,6 @@ export function SetupPage({
     resizeCycle,
     removeCycleDay,
     setCycleTodayIndex,
-    setCycleAdaptationMode,
     optimizeCycle,
     submitCheckin,
     triggerDeload,
@@ -78,7 +84,7 @@ export function SetupPage({
 
   function handleAskAiCycle() {
     const prompt =
-      `Adapte mon cycle actuel (${trainingCycle.lengthDays} jours, mode ${trainingCycle.adaptationMode === 'auto' ? 'auto-adaptatif' : 'manuel'}) et mes séances types en tenant compte de ma récupération, de mes séances d'escalade et de mes objectifs. Propose des modifications précises que je pourrai appliquer en 1 clic.`;
+      `Adapte mon cycle actuel (${trainingCycle.lengthDays} jours, base ${activeCycleBaseline.label}) et mes séances types en tenant compte de ma récupération, de mes séances d'escalade et de mes objectifs. Propose des modifications précises que je pourrai appliquer en 1 clic.`;
     if (onAskAiCoach) {
       onAskAiCoach(prompt);
     } else {
@@ -128,8 +134,8 @@ export function SetupPage({
             <Badge tone="accent">
               Jour {todayCycleInfo.dayIndex + 1}/{trainingCycle.slots.length}
             </Badge>
-            <Badge tone={trainingCycle.adaptationMode === 'auto' ? 'ok' : 'skill'}>
-              {trainingCycle.adaptationMode === 'auto' ? 'Auto' : 'Manuel'}
+            <Badge tone={activeCycleBaseline.isDeload ? 'warn' : 'ok'}>
+              {activeCycleBaseline.isDeload ? 'Deload' : 'Base stable'}
             </Badge>
             <Badge tone="neutral">{BLOCK_LABELS[profile.activeBlock].shortLabel}</Badge>
           </div>
@@ -161,13 +167,20 @@ export function SetupPage({
           todayCycleInfo={todayCycleInfo}
           templates={workoutTemplates}
           climbingLogs={climbingLogs}
+          activeBaseline={activeCycleBaseline}
+          hasPreviousBaseline={hasPreviousCycleBaseline}
+          previousBaselineLabel={previousCycleBaselineLabel}
+          deloadStatus={deloadStatus}
+          tendonAlertsCount={tendonSummary.activeAlerts.length}
           onMoveDay={moveCycleDay}
           onAssignSlot={assignTemplateToCycleDay}
           onResizeCycle={resizeCycle}
           onRemoveDay={removeCycleDay}
           onSetTodayIndex={setCycleTodayIndex}
-          onSetAdaptationMode={setCycleAdaptationMode}
           onOptimize={optimizeCycle}
+          onPreviewRefresh={previewCycleRefresh}
+          onApplyRefresh={applyCycleRefresh}
+          onRevertPreviousBaseline={revertCycleToPreviousBaseline}
           onEditTemplate={(templateId) => {
             setTemplateToEditId(templateId);
             handleTabChange('templates');
@@ -183,6 +196,7 @@ export function SetupPage({
           templates={workoutTemplates}
           activeExerciseIds={activeExerciseIds}
           cycle={trainingCycle}
+          activeBaseline={activeCycleBaseline}
           initialEditTemplateId={templateToEditId}
           onConsumeInitialEditTemplateId={() => setTemplateToEditId(null)}
           onLaunchTemplate={(templateId) => {

@@ -25,8 +25,9 @@ Ce dépôt héberge **Apex Calisthenics**, une PWA mobile-first de suivi et de p
 │   │   ├── substitution.ts          # Profils matériel, Mode Vacances, pool actif focus, Pin/Exclude, Swap
 │   │   ├── scheduler.ts             # Planificateur 7 jours sous contraintes + replanWeekAfterDayOverride
 │   │   ├── cycle.ts                 # Cycles flexibles N jours (3–28 j), moveCycleSlot, validation & optimisation
+│   │   ├── cycle-progression.ts     # Bases de cycle stables, échelles variantes, %1RM, actualisation perfs, Deload & rollback 1 étape
 │   │   ├── workout-generator.ts     # Génération séance, zones d'échauffement, builder log IA & mode Express
-│   │   ├── templates.ts             # 10 séances types par défaut + pool focus initial (32 exos actifs)
+│   │   ├── templates.ts             # 10 séances types + helpers circuits/réordonnancement + pool focus initial (32 exos actifs)
 │   │   ├── stats.ts                 # Statistiques cumulées, équivalents fun & jalons/badges
 │   │   └── index.ts                 # Exports publics propres du moteur
 │   ├── data/
@@ -36,6 +37,7 @@ Ce dépôt héberge **Apex Calisthenics**, une PWA mobile-first de suivi et de p
 │   │   ├── firebase.ts              # Auth Google (signInWithPopup uniquement) + Firestore persistentLocalCache
 │   │   ├── firestore-errors.ts      # Erreurs structurées FirestoreErrorInfo
 │   │   ├── training-store.tsx       # Provider React synchronisé Firestore (deferred sign-in, zéro fallback guest)
+│   │   ├── use-pointer-reorder.ts   # Hook drag-and-drop par insertion GPU (Cycle & Séances)
 │   │   ├── export-import.ts         # Export / Import JSON complet validé par Zod
 │   │   ├── audio-wakelock.ts        # Bips Web Audio API débloqués au 1er tap iOS + Screen Wake Lock
 │   │   ├── video-keyframes.ts       # Extraction adaptative (10–36 frames JPEG selon la durée) depuis .MOV iPhone

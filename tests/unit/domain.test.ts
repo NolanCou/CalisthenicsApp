@@ -10,14 +10,17 @@ import {
   WorkoutTemplateSchema,
   addCycleSlot,
   appendAbsFinisherToSession,
+  applyCycleBaselineRefresh,
   applyExpressModeToSession,
   applyFeedbackModifier,
+  assignBlockToCircuit,
   buildCompletedSessionFromAiLog,
   calculatePlateLoadout,
   calculateRelativeStrengthPercent,
   computeAdaptiveVideoFramePlan,
   computeCheckinMode,
   computeLifetimeStats,
+  computeNextCycleBaseline,
   computeSkillProgression,
   computeTendonTrafficLight,
   computeWeightedProgression,
@@ -30,6 +33,7 @@ import {
   createDefaultTrainingManagerConfig,
   createDefaultWeeklySchedule,
   createDefaultWorkoutTemplates,
+  createInitialCycleBaseline,
   deduplicateByCalendarDay,
   estimateStrict1RM,
   evaluateDeloadStatus,
@@ -42,20 +46,24 @@ import {
   getPersonalRecordHistory,
   getProgrammingPhase,
   getSessionTitle,
+  getTemplateCircuits,
   getWarmupZonesForSession,
   isExerciseCompatibleWithEquipment,
   moveCycleSlot,
   optimizeTrainingCycle,
   removeCycleSlot,
+  reorderTemplateBlocks,
   replanWeekAfterDayOverride,
   resizeTrainingCycle,
   resolveExerciseForEquipment,
   resolveTemplateForSessionType,
   resolveTodayFromCycle,
+  revertToPreviousCycleBaseline,
   roundToIncrement,
   setTodayCycleDay,
   swapCycleSlots,
   swapScheduleDays,
+  updateCircuitGroupMetadata,
   updateCycleSlot,
   validateTrainingCycle,
   validateWeeklySchedule,
@@ -2182,6 +2190,317 @@ describe('insertion cycle reordering, warmup zones, AI log builder & Planche Lea
     expect(ex!.shortName).toBe('Planche Lean');
     expect(ex!.name).toBe('Planche Lean');
     expect(ex!.requiredEquipment).not.toContain('free_wall');
+  });
+});
+
+describe('Template circuits, reordering, sync invariants, and rolling cycle baselines', () => {
+  it('assignBlockToCircuit appends a block contiguously into an existing circuit instead of splitting it', () => {
+    const templates = createDefaultWorkoutTemplates(NOW_ISO);
+    const pushTpl = templates.find((t) => t.id === 'tpl-push-1')!;
+    const addedBlocks = [
+      ...pushTpl.blocks,
+      {
+        exerciseId: 'abs-lsit-floor',
+        section: 'accessory_core_prehab' as const,
+        sets: 3,
+        repsOrSec: 20,
+        restSec: 60,
+      },
+    ];
+    const joined = assignBlockToCircuit(addedBlocks, addedBlocks.length - 1, 'circuit-push-1', pushTpl.id);
+    const circuits = getTemplateCircuits(joined);
+    expect(circuits).toHaveLength(1);
+    expect(circuits[0].groupId).toBe('circuit-push-1');
+    expect(circuits[0].label).toBe('Circuit Push');
+
+    const addedStation = joined.find((b) => b.exerciseId === 'abs-lsit-floor')!;
+    expect(addedStation.circuitGroupId).toBe('circuit-push-1');
+    expect(addedStation.circuitLabel).toBe('Circuit Push');
+    expect(addedStation.circuitRounds).toBe(circuits[0].rounds);
+    expect(addedStation.circuitMode).toBe(circuits[0].mode);
+  });
+
+  it('updateCircuitGroupMetadata synchronizes rounds and mode across all stations in the circuit', () => {
+    const templates = createDefaultWorkoutTemplates(NOW_ISO);
+    const pushTpl = templates.find((t) => t.id === 'tpl-push-1')!;
+    const updated = updateCircuitGroupMetadata(pushTpl.blocks, 'circuit-push-1', {
+      circuitRounds: 4,
+      circuitMode: 'interval_30_10',
+      circuitWorkSec: 30,
+      circuitRestSec: 10,
+    });
+    const circuitStations = updated.filter((b) => b.circuitGroupId === 'circuit-push-1');
+    expect(circuitStations.length).toBeGreaterThanOrEqual(4);
+    expect(circuitStations.every((s) => s.circuitRounds === 4 && s.sets === 4)).toBe(true);
+    expect(circuitStations.every((s) => s.circuitMode === 'interval_30_10' && s.circuitWorkSec === 30)).toBe(true);
+  });
+
+  it('reorderTemplateBlocks auto-joins a circuit when dropped between stations and detaches when moved away', () => {
+    const base = [
+      { exerciseId: 'hs-back-to-wall', section: 'main' as const, sets: 3, repsOrSec: 25, restSec: 90, circuitGroupId: 'c1', circuitLabel: 'Circuit A', circuitRounds: 3, circuitMode: 'rounds' as const, circuitRestSec: 90 },
+      { exerciseId: 'adv-tuck-planche', section: 'main' as const, sets: 3, repsOrSec: 6, restSec: 90, circuitGroupId: 'c1', circuitLabel: 'Circuit A', circuitRounds: 3, circuitMode: 'rounds' as const, circuitRestSec: 90 },
+      { exerciseId: 'abs-lsit-floor', section: 'accessory_core_prehab' as const, sets: 3, repsOrSec: 20, restSec: 60 },
+      { exerciseId: 'active-dead-hang', section: 'accessory_core_prehab' as const, sets: 2, repsOrSec: 30, restSec: 60 },
+    ];
+
+    // Drop abs-lsit-floor (index 2) between stations 0 and 1 -> joins c1
+    const joined = reorderTemplateBlocks(base, 2, 1);
+    expect(joined[1].exerciseId).toBe('abs-lsit-floor');
+    expect(joined[1].circuitGroupId).toBe('c1');
+    expect(joined[1].circuitLabel).toBe('Circuit A');
+
+    // Move station 0 (hs-back-to-wall) to the very end (index 3) away from c1 -> detaches cleanly
+    const detached = reorderTemplateBlocks(joined, 0, 3);
+    expect(detached[3].exerciseId).toBe('hs-back-to-wall');
+    expect(detached[3].circuitGroupId).toBeUndefined();
+    expect(detached.filter((b) => b.circuitGroupId === 'c1')).toHaveLength(2);
+  });
+
+  it('generateWorkoutSession preserves explicit template duplicates, avoids tendon swaps, and applies cycleBaseline', () => {
+    const profile = createDefaultAthleteProfile();
+    const equipment = getPreset('street_gym');
+    const templates = createDefaultWorkoutTemplates(NOW_ISO);
+    const customTpl = {
+      ...templates.find((t) => t.id === 'tpl-push-1')!,
+      blocks: [
+        {
+          exerciseId: 'adv-tuck-planche',
+          section: 'main' as const,
+          sets: 3,
+          repsOrSec: 5,
+          restSec: 120,
+          adaptiveVariant: true,
+          progressionFamily: 'planche_iso' as const,
+        },
+        {
+          exerciseId: 'adv-tuck-planche',
+          section: 'main' as const,
+          sets: 2,
+          repsOrSec: 5,
+          restSec: 120,
+          adaptiveVariant: true,
+          progressionFamily: 'planche_iso' as const,
+        },
+        {
+          exerciseId: 'weighted-pullup',
+          section: 'main' as const,
+          sets: 3,
+          repsOrSec: 3,
+          restSec: 180,
+          loadPercent1RM: 85,
+        },
+      ],
+    };
+
+    const baseline = createInitialCycleBaseline({
+      profile,
+      templates: [customTpl],
+      catalog: EXERCISE_CATALOG,
+      nowIso: NOW_ISO,
+    });
+    const strainedCheckin = makeCheckin({
+      anteriorShoulders: 'red',
+      elbowsBiceps: 'red',
+      wrists: 'red',
+      fingersForearms: 'red',
+      energyScore: 2,
+    });
+
+    const session = generateWorkoutSession({
+      id: 'sync-invariant-session',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-26',
+      sessionType: 'push_1_planche_hspu',
+      profile,
+      equipmentProfile: equipment,
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [strainedCheckin],
+      recentClimbingLogs: [],
+      activeCheckin: strainedCheckin,
+      template: customTpl,
+      cycleBaseline: baseline,
+    });
+
+    expect(session.exercises).toHaveLength(3);
+    expect(session.exercises[0].exerciseId).toBe('adv-tuck-planche');
+    expect(session.exercises[1].exerciseId).toBe('adv-tuck-planche');
+    expect(session.exercises[2].exerciseId).toBe('weighted-pullup');
+    const pullLoad = session.exercises[2].sets.find((s) => !s.isWarmup)?.targetLoadKg;
+    expect(pullLoad).toBe(baseline.prescriptions['weighted-pullup'].targetLoadKg);
+    expect(pullLoad).toBeGreaterThan(0);
+  });
+
+  it('computes progression upgrades, 1RM recalibration, deload (-15%/-40%), and rolling 1-step undo', () => {
+    const profile = createDefaultAthleteProfile();
+    const equipment = getPreset('street_gym');
+    const advTuck = getExerciseById('adv-tuck-planche')!;
+    const templates = [
+      {
+        id: 'tpl-prog-test',
+        name: 'Progression Test',
+        shortName: 'Prog Test',
+        category: 'custom' as const,
+        baseSessionType: 'push_1_planche_hspu' as const,
+        description: 'Test baseline refresh',
+        durationMin: 45,
+        isDefault: false,
+        updatedAt: NOW_ISO,
+        blocks: [
+          {
+            exerciseId: 'adv-tuck-planche',
+            section: 'main' as const,
+            sets: 3,
+            repsOrSec: 6,
+            restSec: 120,
+            adaptiveVariant: true,
+            progressionFamily: 'planche_iso' as const,
+          },
+          {
+            exerciseId: 'weighted-pullup',
+            section: 'main' as const,
+            sets: 3,
+            repsOrSec: 3,
+            restSec: 180,
+            loadPercent1RM: 85,
+          },
+        ],
+      },
+    ];
+
+    const baseA = createInitialCycleBaseline({
+      profile,
+      templates,
+      catalog: EXERCISE_CATALOG,
+      nowIso: '2026-12-20T10:00:00.000Z',
+    });
+
+    const strongSession: WorkoutSession = {
+      id: 'prog-s1',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-22',
+      sessionType: 'push_1_planche_hspu',
+      title: 'Progression Test',
+      blockSnapshot: 'planche_hspu',
+      equipmentProfileIdSnapshot: equipment.id,
+      mode: 'standard',
+      isDeload: false,
+      durationMin: 50,
+      postFeedback: 'calibrated',
+      completedAt: '2026-12-22T18:00:00.000Z',
+      updatedAt: '2026-12-22T18:00:00.000Z',
+      exercises: [
+        {
+          exerciseId: 'adv-tuck-planche',
+          section: 'main',
+          progressionCue: 'Clean',
+          sets: [
+            {
+              id: 'ps-1',
+              exerciseId: 'adv-tuck-planche',
+              setOrder: 1,
+              isWarmup: false,
+              targetLoadKg: 0,
+              actualLoadKg: 0,
+              targetRepsOrSec: advTuck.repRangeMax,
+              actualRepsOrSec: advTuck.repRangeMax,
+              tempoOrPauseTag: 'strict_iso',
+              isClean: true,
+              rpe: 8,
+              restSec: 120,
+              completedAt: '2026-12-22T17:15:00.000Z',
+            },
+          ],
+        },
+        {
+          exerciseId: 'weighted-pullup',
+          section: 'main',
+          progressionCue: 'Heavy',
+          sets: [
+            {
+              id: 'ps-2',
+              exerciseId: 'weighted-pullup',
+              setOrder: 1,
+              isWarmup: false,
+              targetLoadKg: 35,
+              actualLoadKg: 35,
+              targetRepsOrSec: 4,
+              actualRepsOrSec: 4,
+              tempoOrPauseTag: 'standard',
+              isClean: true,
+              rpe: 8,
+              restSec: 180,
+              completedAt: '2026-12-22T17:30:00.000Z',
+            },
+          ],
+        },
+      ],
+    };
+
+    const previewB = computeNextCycleBaseline({
+      currentBaseline: baseA,
+      templates,
+      catalog: EXERCISE_CATALOG,
+      profile,
+      completedSessions: [strongSession],
+      climbingLogs: [],
+      tendonCheckins: [],
+      equipmentProfile: equipment,
+      nowIso: '2026-12-23T10:00:00.000Z',
+    });
+
+    const plancheDiff = previewB.diffs.find((d) => d.key === 'family:planche_iso');
+    expect(plancheDiff?.kind).toBe('upgrade_variant');
+    expect(previewB.nextBaseline.prescriptions['family:planche_iso'].resolvedExerciseId).toBe(
+      'band-super-adv-tuck-planche',
+    );
+    expect(previewB.nextBaseline.estimatedPull1RMKg).toBeGreaterThan(baseA.estimatedPull1RMKg);
+    expect(previewB.nextBaseline.prescriptions['weighted-pullup'].targetLoadKg).toBeGreaterThan(
+      baseA.prescriptions['weighted-pullup'].targetLoadKg!,
+    );
+
+    const cycleA = createDefaultTrainingCycle(NOW_ISO);
+    const cycleB = applyCycleBaselineRefresh(
+      cycleA,
+      baseA,
+      previewB.nextBaseline,
+      undefined,
+      '2026-12-23T10:00:00.000Z',
+    );
+    expect(cycleB.previousBaseline?.id).toBe(baseA.id);
+
+    const baseB = cycleB.currentBaseline!;
+    const previewC = computeNextCycleBaseline({
+      currentBaseline: baseB,
+      templates,
+      catalog: EXERCISE_CATALOG,
+      profile,
+      completedSessions: [strongSession],
+      climbingLogs: [],
+      tendonCheckins: [],
+      equipmentProfile: equipment,
+      forceDeload: true,
+      nowIso: '2026-12-26T10:00:00.000Z',
+    });
+    expect(previewC.nextBaseline.isDeload).toBe(true);
+    expect(previewC.nextBaseline.prescriptions['weighted-pullup'].setsMultiplier).toBe(0.6);
+    expect(previewC.nextBaseline.prescriptions['weighted-pullup'].targetLoadKg!).toBeLessThan(
+      baseB.prescriptions['weighted-pullup'].targetLoadKg!,
+    );
+
+    const cycleC = applyCycleBaselineRefresh(
+      cycleB,
+      baseB,
+      previewC.nextBaseline,
+      undefined,
+      '2026-12-26T10:00:00.000Z',
+    );
+    expect(cycleC.previousBaseline?.id).toBe(baseB.id);
+
+    const reverted = revertToPreviousCycleBaseline(cycleC, '2026-12-26T11:00:00.000Z');
+    expect(reverted.currentBaseline?.id).toBe(baseB.id);
+    expect(reverted.previousBaseline).toBeUndefined();
   });
 });
 

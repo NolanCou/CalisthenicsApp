@@ -61,6 +61,13 @@ import {
   updateCycleSlot,
   type TodayCycleInfo,
 } from '../domain/cycle.js';
+import {
+  applyCycleBaselineRefresh,
+  computeNextCycleBaseline,
+  createInitialCycleBaseline,
+  revertToPreviousCycleBaseline,
+  type CycleRefreshPreview,
+} from '../domain/cycle-progression.js';
 import type {
   AiHistoryEntry,
   AiProposedAction,
@@ -69,6 +76,7 @@ import type {
   BonusModule,
   ClimbingLog,
   CycleAdaptationMode,
+  CycleBaselineSnapshot,
   CycleSlot,
   EquipmentItem,
   EquipmentProfile,
@@ -233,6 +241,17 @@ export interface TrainingContextValue {
   removeCycleDay: (dayIndex: number) => Promise<boolean>;
   setCycleTodayIndex: (dayIndex: number) => Promise<boolean>;
   optimizeCycle: () => Promise<boolean>;
+
+  todayCompletedSessionsCount: number;
+  activeCycleBaseline: CycleBaselineSnapshot;
+  hasPreviousCycleBaseline: boolean;
+  previousCycleBaselineLabel?: string;
+  previewCycleRefresh: (options?: { forceDeload?: boolean }) => CycleRefreshPreview;
+  applyCycleRefresh: (
+    preview: CycleRefreshPreview,
+    selectedKeys?: string[],
+  ) => Promise<boolean>;
+  revertCycleToPreviousBaseline: () => Promise<boolean>;
 
   updateProfile: (patch: Partial<AthleteProfile>) => Promise<boolean>;
   switchBlock: (block: TrainingBlock) => Promise<boolean>;
@@ -970,14 +989,34 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     return tendonCheckins.find((entry) => toRecordDateKey(entry.loggedAt) === todayIso);
   }, [tendonCheckins]);
 
+  const activeCycleBaseline = useMemo<CycleBaselineSnapshot>(() => {
+    return (
+      trainingCycle.currentBaseline ??
+      createInitialCycleBaseline({
+        profile,
+        templates: trainingConfig.templates,
+        catalog: EXERCISE_CATALOG,
+        personalRecords,
+        nowIso: trainingCycle.updatedAt,
+      })
+    );
+  }, [
+    personalRecords,
+    profile,
+    trainingConfig.templates,
+    trainingCycle.currentBaseline,
+    trainingCycle.updatedAt,
+  ]);
+
+  const todayCompletedSessionsCount = useMemo<number>(() => {
+    const todayIso = getTodayIsoDate();
+    return workoutSessions.filter(
+      (session) => session.scheduledDate === todayIso && Boolean(session.completedAt),
+    ).length;
+  }, [workoutSessions]);
+
   const todaySession = useMemo<WorkoutSession | null>(() => {
     const todayIso = getTodayIsoDate();
-    const existingCompleted = workoutSessions.find(
-      (session) => session.scheduledDate === todayIso && Boolean(session.completedAt),
-    );
-    if (existingCompleted) {
-      return existingCompleted;
-    }
 
     if (todayCycleInfo.slot.kind !== 'template' || todayCycleInfo.slot.unavailable) {
       return null;
@@ -1004,9 +1043,11 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       template: todayCycleInfo.template,
       activeExerciseIds: trainingConfig.activeExerciseIds,
       autoAdapt: trainingCycle.adaptationMode === 'auto',
+      cycleBaseline: activeCycleBaseline,
     });
   }, [
     activeCheckin,
+    activeCycleBaseline,
     activeEquipmentProfile,
     climbingLogs,
     preferences,
@@ -1045,7 +1086,14 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
           }),
         });
         if (!response.ok) {
-          showNotice('Impossible de sauvegarder cette configuration pour le moment.');
+          let errMsg = 'Impossible de sauvegarder cette configuration pour le moment.';
+          try {
+            const errJson = (await response.json()) as { error?: string };
+            if (errJson.error) errMsg = errJson.error;
+          } catch {
+            // Keep default message.
+          }
+          showNotice(errMsg);
           return false;
         }
         const payload = (await response.json()) as { config?: TrainingManagerConfig };
@@ -2668,6 +2716,94 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     return updateTrainingCycle(nextCycle, 'Cycle optimisé pour espacer Push / Pull / Escalade.');
   }, [climbingLogs, trainingConfig.templates, trainingCycle, updateTrainingCycle]);
 
+  const previewCycleRefresh = useCallback(
+    (options?: { forceDeload?: boolean }): CycleRefreshPreview => {
+      return computeNextCycleBaseline({
+        currentBaseline: activeCycleBaseline,
+        templates: trainingConfig.templates,
+        catalog: EXERCISE_CATALOG,
+        profile,
+        completedSessions: workoutSessions.filter((s) => Boolean(s.completedAt)),
+        climbingLogs,
+        tendonCheckins,
+        equipmentProfile: activeEquipmentProfile,
+        forceDeload: options?.forceDeload,
+        nextGeneration: (trainingCycle.cycleGeneration ?? 1) + 1,
+      });
+    },
+    [
+      activeCycleBaseline,
+      activeEquipmentProfile,
+      climbingLogs,
+      profile,
+      tendonCheckins,
+      trainingConfig.templates,
+      trainingCycle.cycleGeneration,
+      workoutSessions,
+    ],
+  );
+
+  const syncProfileDeloadFlag = useCallback(
+    async (isDeload: boolean): Promise<void> => {
+      if (profile.deloadActive === isDeload) return;
+      const now = new Date().toISOString();
+      const nextProfile: AthleteProfile = {
+        ...profile,
+        deloadActive: isDeload,
+        ...(isDeload ? { weeksSinceDeload: 0 } : {}),
+        updatedAt: now,
+      };
+      setProfile(nextProfile);
+      const activeUser = userRef.current;
+      if (activeUser) {
+        await writeProfileInternal(activeUser.uid, {
+          ...nextProfile,
+          id: activeUser.uid,
+          ownerId: activeUser.uid,
+        });
+      }
+    },
+    [profile, writeProfileInternal],
+  );
+
+  const applyCycleRefresh = useCallback(
+    async (preview: CycleRefreshPreview, selectedKeys?: string[]): Promise<boolean> => {
+      const selectedSet = selectedKeys ? new Set(selectedKeys) : undefined;
+      const nextCycle = applyCycleBaselineRefresh(
+        trainingCycle,
+        activeCycleBaseline,
+        preview.nextBaseline,
+        selectedSet,
+      );
+      const ok = await updateTrainingCycle(
+        nextCycle,
+        preview.nextBaseline.isDeload
+          ? 'Cycle Deload appliqué (-15 % charge / -40 % volume).'
+          : 'Cycle actualisé selon tes performances récentes.',
+      );
+      if (ok) {
+        await syncProfileDeloadFlag(preview.nextBaseline.isDeload);
+      }
+      return ok;
+    },
+    [activeCycleBaseline, syncProfileDeloadFlag, trainingCycle, updateTrainingCycle],
+  );
+
+  const revertCycleToPreviousBaseline = useCallback(async (): Promise<boolean> => {
+    if (!trainingCycle.previousBaseline) {
+      showNotice('Aucune base précédente disponible à restaurer.');
+      return false;
+    }
+    const prevLabel = trainingCycle.previousBaseline.label;
+    const prevIsDeload = trainingCycle.previousBaseline.isDeload;
+    const nextCycle = revertToPreviousCycleBaseline(trainingCycle);
+    const ok = await updateTrainingCycle(nextCycle, `Base précédente restaurée (${prevLabel}).`);
+    if (ok) {
+      await syncProfileDeloadFlag(prevIsDeload);
+    }
+    return ok;
+  }, [showNotice, syncProfileDeloadFlag, trainingCycle, updateTrainingCycle]);
+
   const value: TrainingContextValue = {
     user,
     authLoading,
@@ -2696,6 +2832,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     aiHistory,
 
     todaySession,
+    todayCompletedSessionsCount,
     todayPlannedType,
     trainingCycle,
     todayCycleInfo,
@@ -2726,6 +2863,13 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     removeCycleDay,
     setCycleTodayIndex,
     optimizeCycle,
+
+    activeCycleBaseline,
+    hasPreviousCycleBaseline: Boolean(trainingCycle.previousBaseline),
+    previousCycleBaselineLabel: trainingCycle.previousBaseline?.label,
+    previewCycleRefresh,
+    applyCycleRefresh,
+    revertCycleToPreviousBaseline,
 
     updateProfile,
     switchBlock,

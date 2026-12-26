@@ -335,6 +335,18 @@ export const WorkoutTemplateCategorySchema = z.enum([
 ]);
 export type WorkoutTemplateCategory = z.infer<typeof WorkoutTemplateCategorySchema>;
 
+export const ProgressionFamilySchema = z.enum([
+  'planche_iso',
+  'planche_dynamic',
+  'front_lever',
+  'hspu',
+  'handstand',
+  'muscle_up',
+  'weighted_pullup',
+  'weighted_dip',
+]);
+export type ProgressionFamily = z.infer<typeof ProgressionFamilySchema>;
+
 export const WorkoutTemplateBlockSchema = z.object({
   exerciseId: z.string().min(1).max(120),
   section: z.enum(['warmup', 'handstand_fresh', 'main', 'bonus_fl', 'accessory_core_prehab']),
@@ -342,6 +354,9 @@ export const WorkoutTemplateBlockSchema = z.object({
   repsOrSec: z.number().int().min(1).max(300),
   restSec: z.number().int().min(0).max(360),
   targetLoadKg: z.number().min(0).max(200).optional(),
+  adaptiveVariant: z.boolean().optional(),
+  progressionFamily: ProgressionFamilySchema.optional(),
+  loadPercent1RM: z.number().int().min(40).max(100).optional(),
   circuitGroupId: z.string().max(80).optional(),
   circuitLabel: z.string().max(80).optional(),
   circuitRounds: z.number().int().min(1).max(6).optional(),
@@ -386,12 +401,37 @@ export type CycleSlot = z.infer<typeof CycleSlotSchema>;
 export const CycleAdaptationModeSchema = z.enum(['auto', 'manual']);
 export type CycleAdaptationMode = z.infer<typeof CycleAdaptationModeSchema>;
 
+export const CycleExercisePrescriptionSchema = z.object({
+  resolvedExerciseId: z.string().min(1).max(120),
+  targetRepsOrSec: z.number().int().min(1).max(300),
+  targetLoadKg: z.number().min(0).max(200).optional(),
+  loadPercent1RM: z.number().int().min(40).max(100).optional(),
+  setsMultiplier: z.number().min(0.4).max(1.25).optional(),
+  tempoOrPauseTag: TempoOrPauseTagSchema.optional(),
+  changeSummary: z.string().max(180).optional(),
+});
+export type CycleExercisePrescription = z.infer<typeof CycleExercisePrescriptionSchema>;
+
+export const CycleBaselineSnapshotSchema = z.object({
+  id: z.string().min(1).max(80),
+  label: z.string().min(1).max(80),
+  createdAt: z.string().min(1).max(40),
+  isDeload: z.boolean(),
+  estimatedPull1RMKg: z.number().min(0).max(200),
+  estimatedDip1RMKg: z.number().min(0).max(200),
+  prescriptions: z.record(z.string(), CycleExercisePrescriptionSchema),
+});
+export type CycleBaselineSnapshot = z.infer<typeof CycleBaselineSnapshotSchema>;
+
 export const TrainingCycleSchema = z.object({
   name: z.string().min(1).max(80),
   lengthDays: z.number().int().min(3).max(28),
   startDate: z.string().min(10).max(20),
   adaptationMode: CycleAdaptationModeSchema,
   slots: z.array(CycleSlotSchema).min(3).max(28),
+  currentBaseline: CycleBaselineSnapshotSchema.optional(),
+  previousBaseline: CycleBaselineSnapshotSchema.optional(),
+  cycleGeneration: z.number().int().min(1).max(999).optional(),
   updatedAt: z.string().min(1).max(40),
 });
 export type TrainingCycle = z.infer<typeof TrainingCycleSchema>;

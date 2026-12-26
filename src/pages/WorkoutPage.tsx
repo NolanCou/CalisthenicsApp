@@ -156,6 +156,8 @@ export function WorkoutPage({
     workoutTemplates,
     trainingCycle,
     todayCycleInfo,
+    activeCycleBaseline,
+    todayCompletedSessionsCount,
     preferences,
     climbingLogs,
     tendonCheckins,
@@ -181,6 +183,7 @@ export function WorkoutPage({
   const [draftSession, setDraftSession] = useState<WorkoutSession | null>(todaySession);
   const [expressMode, setExpressMode] = useState(false);
   const preExpressRef = useRef<WorkoutSession | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const [activeExerciseIndex, setActiveExerciseIndex] = useState(0);
   const [circuitRoundIdx, setCircuitRoundIdx] = useState(0);
@@ -292,6 +295,7 @@ export function WorkoutPage({
         activeExerciseIds,
         absFinisherMode: selectedTemplate.category === 'abs' ? 'none' : absFinisherMode,
         autoAdapt: trainingCycle.adaptationMode === 'auto',
+        cycleBaseline: activeCycleBaseline,
       });
     } else if (absFinisherMode === 'none' && todaySession) {
       base = todaySession;
@@ -313,6 +317,7 @@ export function WorkoutPage({
         activeExerciseIds,
         absFinisherMode,
         autoAdapt: trainingCycle.adaptationMode === 'auto',
+        cycleBaseline: activeCycleBaseline,
       });
     }
 
@@ -344,6 +349,7 @@ export function WorkoutPage({
     climbingLogs,
     activeCheckin,
     trainingCycle.adaptationMode,
+    activeCycleBaseline,
   ]);
 
   // Live elapsed timer during active workout.
@@ -529,6 +535,13 @@ export function WorkoutPage({
     nextCompleted: boolean,
   ) {
     unlockAudio();
+    if (nextCompleted && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(12);
+      } catch {
+        // Ignore vibration permission errors on browsers without support.
+      }
+    }
     updateSet(blockIndex, set.id, {
       completedAt: nextCompleted ? new Date().toISOString() : undefined,
       actualLoadKg: set.actualLoadKg ?? set.targetLoadKg,
@@ -541,6 +554,43 @@ export function WorkoutPage({
         key: Date.now(),
       });
     }
+  }
+
+  function handleToggleAllSetsForBlock(blockIndex: number, markDone: boolean) {
+    unlockAudio();
+    if (markDone && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(12);
+      } catch {
+        // Ignore vibration permission errors on browsers without support.
+      }
+    }
+    const nowIso = new Date().toISOString();
+    setDraftSession((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        exercises: prev.exercises.map((blk, idx) =>
+          idx !== blockIndex
+            ? blk
+            : {
+                ...blk,
+                sets: blk.sets.map((s) =>
+                  s.isWarmup
+                    ? s
+                    : {
+                        ...s,
+                        completedAt: markDone ? s.completedAt ?? nowIso : undefined,
+                        actualLoadKg: s.actualLoadKg ?? s.targetLoadKg,
+                        actualRepsOrSec: s.actualRepsOrSec ?? s.targetRepsOrSec,
+                      },
+                ),
+              },
+        ),
+        startedAt: prev.startedAt ?? nowIso,
+        updatedAt: nowIso,
+      };
+    });
   }
 
   function handleAddSet(blockIndex: number) {
@@ -792,9 +842,16 @@ export function WorkoutPage({
                       ? `Hors cycle (prévu : ${todayCycleInfo.template?.shortName ?? todayCycleInfo.label})`
                       : `Jour ${todayCycleInfo.dayIndex + 1}/${trainingCycle.slots.length} • ${BLOCK_LABELS[profile.activeBlock].shortLabel}`}
                   </Badge>
-                  <Badge tone={trainingCycle.adaptationMode === 'auto' ? 'ok' : 'skill'}>
-                    {trainingCycle.adaptationMode === 'auto' ? 'Auto' : 'Manuel'}
+                  <Badge tone={activeCycleBaseline.isDeload ? 'warn' : 'ok'}>
+                    {activeCycleBaseline.isDeload ? 'Deload actif' : activeCycleBaseline.label}
                   </Badge>
+                  {todayCompletedSessionsCount > 0 ? (
+                    <span id="workout-today-done-badge" className="inline-flex">
+                      <Badge tone="ok">
+                        ✓ {todayCompletedSessionsCount} séance{todayCompletedSessionsCount > 1 ? 's' : ''} faite{todayCompletedSessionsCount > 1 ? 's' : ''} aujourd’hui
+                      </Badge>
+                    </span>
+                  ) : null}
                   <Badge tone="neutral">
                     {getProgrammingPhase(workoutSessions.filter((s) => Boolean(s.completedAt)).length).label}
                   </Badge>
@@ -808,9 +865,9 @@ export function WorkoutPage({
                       : 'Repos prévu aujourd’hui'}
                 </h2>
                 <p className="mt-0.5 text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
-                  {trainingCycle.adaptationMode === 'auto'
-                    ? getProgrammingPhase(workoutSessions.filter((s) => Boolean(s.completedAt)).length).subtitle
-                    : 'Mode manuel : séries, reps, charges et repos exacts de ta séance type.'}
+                  {activeCycleBaseline.isDeload
+                    ? 'Base Deload active : volume allégé (-40 %) et charges -15 %.'
+                    : 'Base de cycle stable — actualisable à la demande dans Setup → Cycle.'}
                 </p>
                 {draftSession ? (
                   <p className="mt-1 text-xs font-medium" style={{ color: 'var(--muted)' }}>
@@ -1147,16 +1204,17 @@ export function WorkoutPage({
                       };
 
                   const groups: PreviewGroup[] = [];
+                  const circuitGroupMap = new Map<string, Extract<PreviewGroup, { kind: 'circuit' }>>();
                   mainExerciseIndices.forEach((idx, pos) => {
                     const block = draftSession.exercises[idx];
                     if (!block) return;
                     const displayNum = pos + 1;
                     if (block.circuitGroupId) {
-                      const prev = groups[groups.length - 1];
-                      if (prev && prev.kind === 'circuit' && prev.groupId === block.circuitGroupId) {
-                        prev.items.push({ block, idx, displayNum });
+                      const existing = circuitGroupMap.get(block.circuitGroupId);
+                      if (existing) {
+                        existing.items.push({ block, idx, displayNum });
                       } else {
-                        groups.push({
+                        const created: Extract<PreviewGroup, { kind: 'circuit' }> = {
                           kind: 'circuit',
                           groupId: block.circuitGroupId,
                           label: block.circuitLabel ?? 'Circuit',
@@ -1165,7 +1223,9 @@ export function WorkoutPage({
                           workSec: block.circuitWorkSec,
                           restSec: block.circuitRestSec,
                           items: [{ block, idx, displayNum }],
-                        });
+                        };
+                        circuitGroupMap.set(block.circuitGroupId, created);
+                        groups.push(created);
                       }
                     } else {
                       groups.push({ kind: 'single', block, idx, displayNum });
@@ -1540,9 +1600,47 @@ export function WorkoutPage({
             const currentStationPos = circuitStations.findIndex((item) => item.idx === activeExerciseIndex);
             const circuitRounds = activeBlock.circuitRounds ?? 3;
             const isInterval3010 = activeBlock.circuitMode === 'interval_30_10';
+            const activeTemplateBlock = (selectedTemplate ?? todayCycleInfo.template)?.blocks.find(
+              (b) =>
+                b.exerciseId === activeBlock.exerciseId ||
+                (activeBlock.originalExerciseId
+                  ? b.exerciseId === activeBlock.originalExerciseId
+                  : false),
+            );
 
             return (
-              <div className="space-y-3">
+              <div
+                className="space-y-3"
+                onTouchStart={(e) => {
+                  const t = e.touches[0];
+                  if (!t) return;
+                  const tag = (e.target as HTMLElement | null)?.tagName;
+                  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+                    touchStartRef.current = null;
+                    return;
+                  }
+                  touchStartRef.current = { x: t.clientX, y: t.clientY };
+                }}
+                onTouchEnd={(e) => {
+                  const start = touchStartRef.current;
+                  touchStartRef.current = null;
+                  const t = e.changedTouches[0];
+                  if (!start || !t) return;
+                  const dx = t.clientX - start.x;
+                  const dy = Math.abs(t.clientY - start.y);
+                  if (Math.abs(dx) < 60 || dy >= 40) return;
+                  if (dx < 0 && !isLastExercise) {
+                    const nextIdx =
+                      mainExerciseIndices[
+                        Math.min(mainExerciseIndices.length - 1, effectivePos + 1)
+                      ] ?? activeExerciseIndex;
+                    setActiveExerciseIndex(nextIdx);
+                  } else if (dx > 0 && !isFirstExercise) {
+                    const prevIdx = mainExerciseIndices[Math.max(0, effectivePos - 1)] ?? 0;
+                    setActiveExerciseIndex(prevIdx);
+                  }
+                }}
+              >
                 <Card id="workout-active-exercise-card" className="surface-card space-y-3">
                   {circuitStations.length > 1 ? (
                     <div
@@ -1634,9 +1732,20 @@ export function WorkoutPage({
                   ) : null}
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Badge tone={activeBlock.section === 'main' ? 'accent' : activeBlock.section === 'handstand_fresh' ? 'skill' : 'neutral'}>
-                      {SECTION_LABELS[activeBlock.section].title}
-                    </Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone={activeBlock.section === 'main' ? 'accent' : activeBlock.section === 'handstand_fresh' ? 'skill' : 'neutral'}>
+                        {SECTION_LABELS[activeBlock.section].title}
+                      </Badge>
+                      {activeCycleBaseline.isDeload ? (
+                        <Badge tone="warn">Deload</Badge>
+                      ) : null}
+                      {activeTemplateBlock?.loadPercent1RM ? (
+                        <Badge tone="skill">{activeTemplateBlock.loadPercent1RM} % 1RM</Badge>
+                      ) : null}
+                      {activeTemplateBlock?.adaptiveVariant ? (
+                        <Badge tone="ok">Variante auto</Badge>
+                      ) : null}
+                    </div>
                     <span className="font-mono-num text-[11px] font-bold" style={{ color: 'var(--muted)' }}>
                       Exercice {effectivePos + 1} / {mainExerciseIndices.length}
                     </span>
@@ -1744,7 +1853,30 @@ export function WorkoutPage({
                     </div>
                   ) : null}
 
-                  {/* Active exercise working sets */}
+                  {/* Active exercise working sets + 1-tap bulk toggle */}
+                  {workingSets.length > 0 ? (
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                        Séries de travail ({workingSets.filter((s) => Boolean(s.completedAt)).length}/{workingSets.length})
+                      </span>
+                      <button
+                        id="workout-toggle-all-sets-btn"
+                        type="button"
+                        aria-pressed={currentAllDone}
+                        onClick={() => handleToggleAllSetsForBlock(activeExerciseIndex, !currentAllDone)}
+                        className="inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition-colors"
+                        style={{
+                          backgroundColor: currentAllDone ? 'var(--ok-soft)' : 'var(--surface-muted)',
+                          borderColor: currentAllDone ? 'var(--ok)' : 'var(--border)',
+                          color: currentAllDone ? 'var(--ok)' : 'var(--ink-secondary)',
+                        }}
+                      >
+                        <Check size={14} strokeWidth={2.5} />
+                        {currentAllDone ? 'Tout décocher' : 'Tout cocher'}
+                      </button>
+                    </div>
+                  ) : null}
+
                   <div className="space-y-2">
                     {workingSets.map((set, sIdx) => (
                       <LiveSetRow

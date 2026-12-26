@@ -2,6 +2,7 @@ import { createDefaultTrainingCycle } from './cycle.js';
 import type {
   TrainingManagerConfig,
   WorkoutTemplate,
+  WorkoutTemplateBlock,
 } from './schemas.js';
 import type { TrainableSessionType } from './workout-generator.js';
 
@@ -85,6 +86,7 @@ export function createDefaultWorkoutTemplates(
           sets: 4,
           repsOrSec: 3,
           restSec: 210,
+          loadPercent1RM: 85,
           cue: 'Montée progressive → Top Set (1–3 reps ~85–90 %) puis back-off strict.',
         },
         {
@@ -199,6 +201,8 @@ export function createDefaultWorkoutTemplates(
           sets: 3,
           repsOrSec: 5,
           restSec: 120,
+          adaptiveVariant: true,
+          progressionFamily: 'planche_iso',
           circuitGroupId: 'circuit-push-1',
           circuitLabel: 'Circuit Push',
           circuitRounds: 3,
@@ -238,6 +242,8 @@ export function createDefaultWorkoutTemplates(
           sets: 3,
           repsOrSec: 4,
           restSec: 120,
+          adaptiveVariant: true,
+          progressionFamily: 'hspu',
           circuitGroupId: 'circuit-push-1',
           circuitLabel: 'Circuit Push',
           circuitRounds: 3,
@@ -299,6 +305,8 @@ export function createDefaultWorkoutTemplates(
           sets: 3,
           repsOrSec: 4,
           restSec: 150,
+          adaptiveVariant: true,
+          progressionFamily: 'planche_dynamic',
           cue: 'Fin de bloc SP — Tuck Planche Push-Ups contrôlées.',
         },
         {
@@ -315,6 +323,7 @@ export function createDefaultWorkoutTemplates(
           sets: 4,
           repsOrSec: 3,
           restSec: 210,
+          loadPercent1RM: 85,
           cue: 'Montée progressive → Top Set strict (1–3 reps ~85–90 %) + back-off.',
         },
       ],
@@ -340,6 +349,7 @@ export function createDefaultWorkoutTemplates(
           sets: 5,
           repsOrSec: 3,
           restSec: 210,
+          loadPercent1RM: 90,
           cue: 'Montée progressive → Top Set (1 rep max ou 2–3 reps à ~90 %).',
         },
         {
@@ -348,6 +358,7 @@ export function createDefaultWorkoutTemplates(
           sets: 5,
           repsOrSec: 3,
           restSec: 210,
+          loadPercent1RM: 90,
           cue: 'Montée progressive → Top Set strict (1–3 reps à ~90 %).',
         },
         {
@@ -380,6 +391,8 @@ export function createDefaultWorkoutTemplates(
           sets: 4,
           repsOrSec: 10,
           restSec: 120,
+          adaptiveVariant: true,
+          progressionFamily: 'front_lever',
           cue: 'Front Lever propre (jamais à l’échec, réservé au Bonus #6).',
         },
         {
@@ -664,3 +677,203 @@ export function resolveTemplateForSessionType(
     templates.find((tpl) => tpl.baseSessionType === sessionType)
   );
 }
+
+export interface TemplateCircuitSummary {
+  groupId: string;
+  label: string;
+  rounds: number;
+  mode: 'rounds' | 'interval_30_10';
+  workSec?: number;
+  restSec?: number;
+  count: number;
+}
+
+export function getTemplateCircuits(blocks: WorkoutTemplateBlock[]): TemplateCircuitSummary[] {
+  const byId = new Map<string, TemplateCircuitSummary>();
+  for (const blk of blocks) {
+    if (!blk.circuitGroupId) continue;
+    const existing = byId.get(blk.circuitGroupId);
+    if (existing) {
+      existing.count += 1;
+      continue;
+    }
+    byId.set(blk.circuitGroupId, {
+      groupId: blk.circuitGroupId,
+      label: blk.circuitLabel ?? 'Circuit',
+      rounds: blk.circuitRounds ?? 3,
+      mode: blk.circuitMode ?? 'rounds',
+      ...(blk.circuitWorkSec !== undefined ? { workSec: blk.circuitWorkSec } : {}),
+      ...(blk.circuitRestSec !== undefined ? { restSec: blk.circuitRestSec } : {}),
+      count: 1,
+    });
+  }
+  return Array.from(byId.values());
+}
+
+function clearCircuitFields(block: WorkoutTemplateBlock): WorkoutTemplateBlock {
+  const next: WorkoutTemplateBlock = { ...block };
+  delete next.circuitGroupId;
+  delete next.circuitLabel;
+  delete next.circuitRounds;
+  delete next.circuitMode;
+  delete next.circuitWorkSec;
+  delete next.circuitRestSec;
+  return next;
+}
+
+function copyCircuitMetaFrom(
+  block: WorkoutTemplateBlock,
+  source: Pick<
+    WorkoutTemplateBlock,
+    | 'circuitGroupId'
+    | 'circuitLabel'
+    | 'circuitRounds'
+    | 'circuitMode'
+    | 'circuitWorkSec'
+    | 'circuitRestSec'
+  >,
+): WorkoutTemplateBlock {
+  const next = clearCircuitFields(block);
+  const rounds = source.circuitRounds ?? 3;
+  return {
+    ...next,
+    sets: Math.min(8, Math.max(1, rounds)),
+    ...(source.circuitGroupId ? { circuitGroupId: source.circuitGroupId } : {}),
+    ...(source.circuitLabel ? { circuitLabel: source.circuitLabel } : {}),
+    circuitRounds: rounds,
+    circuitMode: source.circuitMode ?? 'rounds',
+    ...(source.circuitWorkSec !== undefined ? { circuitWorkSec: source.circuitWorkSec } : {}),
+    ...(source.circuitRestSec !== undefined ? { circuitRestSec: source.circuitRestSec } : {}),
+  };
+}
+
+export function assignBlockToCircuit(
+  blocks: WorkoutTemplateBlock[],
+  blockIndex: number,
+  targetGroupId: string | 'new' | null,
+  templateId: string,
+): WorkoutTemplateBlock[] {
+  if (blockIndex < 0 || blockIndex >= blocks.length) return blocks;
+  const targetBlock = blocks[blockIndex];
+  if (!targetBlock) return blocks;
+
+  if (targetGroupId === null) {
+    return blocks.map((blk, idx) => (idx === blockIndex ? clearCircuitFields(blk) : blk));
+  }
+
+  if (targetGroupId === 'new') {
+    const existingIds = new Set(blocks.map((b) => b.circuitGroupId).filter(Boolean));
+    let n = existingIds.size + 1;
+    let groupId = `circuit-${templateId}-${n}`;
+    while (existingIds.has(groupId)) {
+      n += 1;
+      groupId = `circuit-${templateId}-${n}`;
+    }
+    const label = existingIds.size === 0 ? 'Circuit' : `Circuit ${existingIds.size + 1}`;
+    const updated = copyCircuitMetaFrom(targetBlock, {
+      circuitGroupId: groupId,
+      circuitLabel: label,
+      circuitRounds: 3,
+      circuitMode: 'rounds',
+      circuitRestSec: 90,
+    });
+    return blocks.map((blk, idx) => (idx === blockIndex ? updated : blk));
+  }
+
+  const refStation = blocks.find((b) => b.circuitGroupId === targetGroupId);
+  if (!refStation) return blocks;
+
+  const updated = copyCircuitMetaFrom(targetBlock, refStation);
+  const withoutTarget = blocks.filter((_, idx) => idx !== blockIndex);
+
+  // Move right after the last station of targetGroupId so circuit stays contiguous.
+  let lastGroupIdx = -1;
+  withoutTarget.forEach((blk, idx) => {
+    if (blk.circuitGroupId === targetGroupId) lastGroupIdx = idx;
+  });
+
+  if (lastGroupIdx < 0) {
+    return blocks.map((blk, idx) => (idx === blockIndex ? updated : blk));
+  }
+
+  const next = [...withoutTarget];
+  next.splice(lastGroupIdx + 1, 0, updated);
+  return next;
+}
+
+export function updateCircuitGroupMetadata(
+  blocks: WorkoutTemplateBlock[],
+  groupId: string,
+  patch: {
+    circuitLabel?: string;
+    circuitRounds?: number;
+    circuitMode?: 'rounds' | 'interval_30_10';
+    circuitWorkSec?: number;
+    circuitRestSec?: number;
+  },
+): WorkoutTemplateBlock[] {
+  return blocks.map((blk) => {
+    if (blk.circuitGroupId !== groupId) return blk;
+    const nextRounds = patch.circuitRounds ?? blk.circuitRounds ?? 3;
+    const nextMode = patch.circuitMode ?? blk.circuitMode ?? 'rounds';
+    const next: WorkoutTemplateBlock = {
+      ...blk,
+      sets: Math.min(8, Math.max(1, nextRounds)),
+      circuitLabel: patch.circuitLabel ?? blk.circuitLabel ?? 'Circuit',
+      circuitRounds: nextRounds,
+      circuitMode: nextMode,
+    };
+    if (nextMode === 'interval_30_10') {
+      next.circuitWorkSec = patch.circuitWorkSec ?? blk.circuitWorkSec ?? 30;
+      next.circuitRestSec = patch.circuitRestSec ?? blk.circuitRestSec ?? 10;
+    } else {
+      delete next.circuitWorkSec;
+      next.circuitRestSec = patch.circuitRestSec ?? blk.circuitRestSec ?? 90;
+    }
+    return next;
+  });
+}
+
+export function reorderTemplateBlocks(
+  blocks: WorkoutTemplateBlock[],
+  fromIdx: number,
+  toIdx: number,
+): WorkoutTemplateBlock[] {
+  const len = blocks.length;
+  if (fromIdx === toIdx || fromIdx < 0 || fromIdx >= len || toIdx < 0 || toIdx >= len) {
+    return blocks;
+  }
+
+  const next = blocks.map((b) => ({ ...b }));
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+
+  const prevNeighbor = toIdx > 0 ? next[toIdx - 1] : undefined;
+  const nextNeighbor = toIdx < next.length - 1 ? next[toIdx + 1] : undefined;
+
+  // If dropped strictly between two stations of the same circuit, join it automatically.
+  if (
+    prevNeighbor?.circuitGroupId &&
+    nextNeighbor?.circuitGroupId &&
+    prevNeighbor.circuitGroupId === nextNeighbor.circuitGroupId
+  ) {
+    next[toIdx] = copyCircuitMetaFrom(moved, prevNeighbor);
+    return next;
+  }
+
+  // If moved away so neither neighbor shares its circuit while other stations remain elsewhere, detach cleanly.
+  if (moved.circuitGroupId) {
+    const sharesNeighbor =
+      prevNeighbor?.circuitGroupId === moved.circuitGroupId ||
+      nextNeighbor?.circuitGroupId === moved.circuitGroupId;
+    const otherStationsCount = next.filter(
+      (b, idx) => idx !== toIdx && b.circuitGroupId === moved.circuitGroupId,
+    ).length;
+    if (!sharesNeighbor && otherStationsCount > 0) {
+      next[toIdx] = clearCircuitFields(moved);
+    }
+  }
+
+  return next;
+}
+

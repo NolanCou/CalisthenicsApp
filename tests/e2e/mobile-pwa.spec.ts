@@ -80,6 +80,14 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await expect(page.locator('#rest-timer-bar')).toBeVisible();
     await page.locator('#rest-timer-skip-btn').click();
 
+    // Test 1-tap bulk toggle for active exercise working sets
+    const bulkToggleBtn = page.locator('#workout-toggle-all-sets-btn');
+    await expect(bulkToggleBtn).toBeVisible();
+    await bulkToggleBtn.click();
+    await expect(bulkToggleBtn).toHaveAttribute('aria-pressed', 'true');
+    await bulkToggleBtn.click();
+    await expect(bulkToggleBtn).toHaveAttribute('aria-pressed', 'false');
+
     // Advance to next exercise in stepper
     await page.locator('#workout-next-ex-btn').click();
 
@@ -117,13 +125,19 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await expect(page.locator('h1')).toHaveText(/Setup/i);
     await expect(page.locator('#setup-today-banner')).toBeVisible();
     await expect(page.locator('#cycle-planner-card')).toBeVisible();
+    await expect(page.locator('#cycle-quick-strip')).toBeVisible();
+    await expect(page.locator('#cycle-progression-card')).toBeVisible();
+    await expect(page.locator('#cycle-refresh-perfs-btn')).toBeVisible();
+    await expect(page.locator('#cycle-deload-btn')).toBeVisible();
     await expect(page.locator('#cycle-day-drag-0')).toBeVisible();
     await page.locator('#cycle-length-10').click();
     await expect(page.locator('[data-cycle-day-index]')).toHaveCount(10);
-    await page.locator('#cycle-mode-manual').click();
-    await expect(page.locator('#cycle-mode-manual')).toHaveAttribute('aria-pressed', 'true');
-    await page.locator('#cycle-mode-auto').click();
-    await expect(page.locator('#cycle-mode-auto')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#cycle-refresh-perfs-btn').click();
+    await expect(page.locator('#cycle-refresh-preview-sheet')).toBeVisible();
+    await page.locator('#cycle-apply-refresh-btn').click();
+    await expect(page.locator('#cycle-revert-prev-btn')).toBeVisible();
+    await page.locator('#cycle-revert-prev-btn').click();
+    await expect(page.locator('#cycle-revert-prev-btn')).toHaveCount(0);
     await page.locator('#cycle-length-7').click();
     await expect(page.locator('[data-cycle-day-index]')).toHaveCount(7);
     await page.locator('#setup-subtab-templates').click();
@@ -140,6 +154,15 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await expect(durationInput).toHaveValue('55');
     await page.locator('#template-editor-sheet button[aria-label="Fermer"]').click();
 
+    // Edit Push #1: drag handle visible, add abs-lsit-floor, join existing Circuit Push (1 circuit box), save & verify instant sync in Entraînement
+    await page.locator('#manager-edit-tpl-push-1').click();
+    await expect(page.locator('#manager-block-drag-0')).toBeVisible();
+    await page.locator('#manager-add-block-btn').click();
+    await page.locator('#manager-add-block-search').fill('L-Sit');
+    await page.locator('#manager-add-block-opt-abs-lsit-floor').click();
+    await page.locator('button[id^="manager-block-join-circuit-"]').last().click();
+    await page.locator('#template-editor-sheet button', { hasText: /Enregistrer la séance/i }).click();
+
     await page.locator('#manager-tab-pool').click();
     await expect(page.locator('#manager-pool-search')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
@@ -150,8 +173,14 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
 
-    // Free session picker + AI dictation modal in Lobby
+    // Verify Push #1 edit synced immediately into Entraînement with 1 single Circuit Push box
     await page.locator('#nav-tab-workout').click();
+    await page.locator('#workout-template-choice-tpl-push-1').click();
+    await expect(page.locator('#preview-circuit-circuit-push-1')).toBeVisible();
+    await expect(page.locator('div[id^="preview-circuit-"]')).toHaveCount(1);
+    await expect(page.locator('#preview-circuit-circuit-push-1 #preview-exercise-abs-lsit-floor')).toBeVisible();
+
+    // Free session picker + AI dictation modal in Lobby
     await page.locator('#workout-ai-dictate-lobby-btn').click();
     await expect(page.locator('#ai-workout-log-sheet')).toBeVisible();
     await page.locator('#ai-workout-log-sheet button[aria-label="Fermer"]').click();
