@@ -190,6 +190,32 @@ export function swapCycleSlots(
   };
 }
 
+export function moveCycleSlot(
+  cycle: TrainingCycle,
+  fromIdx: number,
+  toIdx: number,
+  nowIso: string = new Date().toISOString(),
+): TrainingCycle {
+  const len = cycle.slots.length;
+  if (
+    fromIdx === toIdx ||
+    fromIdx < 0 ||
+    fromIdx >= len ||
+    toIdx < 0 ||
+    toIdx >= len
+  ) {
+    return cycle;
+  }
+  const nextSlots = cycle.slots.map((s) => ({ ...s }));
+  const [moved] = nextSlots.splice(fromIdx, 1);
+  nextSlots.splice(toIdx, 0, moved);
+  return {
+    ...cycle,
+    slots: nextSlots,
+    updatedAt: nowIso,
+  };
+}
+
 export function updateCycleSlot(
   cycle: TrainingCycle,
   idx: number,

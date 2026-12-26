@@ -230,7 +230,7 @@ export function createDefaultWorkoutTemplates(
           circuitRounds: 3,
           circuitMode: 'rounds',
           circuitRestSec: 120,
-          cue: 'Station D — 2e stimulus Planche du tour (orteils au mur).',
+          cue: 'Station D — 2e stimulus Planche du tour (Planche Lean).',
         },
         {
           exerciseId: 'chest-to-wall-hspu',

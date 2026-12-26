@@ -1,6 +1,6 @@
 import { Check, Minus, Plus, Timer } from 'lucide-react';
 import type { Exercise, WorkoutSet } from '../../domain/schemas.js';
-import { Badge } from '../ui/Primitives.tsx';
+import { Badge, NumericInput } from '../ui/Primitives.tsx';
 import { TEMPO_LABELS } from '../ui/domain-labels.ts';
 
 interface LiveSetRowProps {
@@ -91,7 +91,7 @@ export function LiveSetRow({
                 onClick={() =>
                   onUpdate({ actualLoadKg: Math.max(0, Number((loadValue - loadStep).toFixed(1))) })
                 }
-                className="flex h-12 w-12 items-center justify-center rounded-xl border"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border"
                 style={{
                   backgroundColor: 'var(--surface-elevated)',
                   borderColor: 'var(--border)',
@@ -100,9 +100,20 @@ export function LiveSetRow({
               >
                 <Minus size={16} />
               </button>
-              <span className="font-mono-num text-base font-extrabold" style={{ color: 'var(--ink)' }}>
-                +{Number.isInteger(loadValue) ? loadValue : loadValue.toFixed(1).replace('.', ',')}
-              </span>
+              <NumericInput
+                id={`set-load-input-${set.id}`}
+                value={loadValue}
+                min={0}
+                max={200}
+                allowDecimal
+                fallback={set.targetLoadKg}
+                ariaLabel="Lest en kg"
+                onChange={(next) => {
+                  if (next !== undefined) onUpdate({ actualLoadKg: next });
+                }}
+                className="font-mono-num h-12 min-w-0 flex-1 rounded-lg bg-transparent text-center text-base font-extrabold focus:outline-none"
+                style={{ color: 'var(--ink)' }}
+              />
               <button
                 id={`set-load-plus-${set.id}`}
                 type="button"
@@ -110,7 +121,7 @@ export function LiveSetRow({
                 onClick={() =>
                   onUpdate({ actualLoadKg: Math.min(200, Number((loadValue + loadStep).toFixed(1))) })
                 }
-                className="flex h-12 w-12 items-center justify-center rounded-xl border"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border"
                 style={{
                   backgroundColor: 'var(--surface-elevated)',
                   borderColor: 'var(--border)',
@@ -136,7 +147,7 @@ export function LiveSetRow({
               {isIso ? ' s' : ''}
             </span>
           </div>
-          <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center justify-between gap-1">
             <button
               id={`set-reps-minus-${set.id}`}
               type="button"
@@ -151,10 +162,21 @@ export function LiveSetRow({
             >
               <Minus size={16} />
             </button>
-            <span className="font-mono-num text-base font-extrabold" style={{ color: 'var(--ink)' }}>
-              {repsValue}
-              {isIso ? ' s' : ''}
-            </span>
+            <div className="flex min-w-0 flex-1 items-center justify-center">
+              <NumericInput
+                id={`set-reps-input-${set.id}`}
+                value={repsValue}
+                min={0}
+                max={300}
+                fallback={set.targetRepsOrSec}
+                ariaLabel={isIso ? 'Durée en secondes' : 'Nombre de répétitions'}
+                onChange={(next) => {
+                  if (next !== undefined) onUpdate({ actualRepsOrSec: next });
+                }}
+                className="font-mono-num h-12 min-w-0 w-full rounded-lg bg-transparent text-center text-base font-extrabold focus:outline-none"
+                style={{ color: 'var(--ink)' }}
+              />
+            </div>
             <button
               id={`set-reps-plus-${set.id}`}
               type="button"

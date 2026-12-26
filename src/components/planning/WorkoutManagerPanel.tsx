@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { getCycleDayDisplayLabel } from '../../domain/cycle.js';
+import { getWarmupZonesForTemplate } from '../../domain/workout-generator.js';
 import type {
   CycleSlot,
   Exercise,
@@ -24,7 +25,15 @@ import type {
   WorkoutTemplateBlock,
   WorkoutTemplateCategory,
 } from '../../domain/schemas.js';
-import { Badge, Button, Card, SectionHeader, SegmentedTabs, Sheet } from '../ui/Primitives.tsx';
+import {
+  Badge,
+  Button,
+  Card,
+  NumericInput,
+  SectionHeader,
+  SegmentedTabs,
+  Sheet,
+} from '../ui/Primitives.tsx';
 
 interface WorkoutManagerPanelProps {
   catalog: Exercise[];
@@ -398,6 +407,15 @@ export function WorkoutManagerPanel({
                     <p className="mt-0.5 text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
                       {tpl.description}
                     </p>
+                    {(() => {
+                      const zones = getWarmupZonesForTemplate(tpl, catalogMap);
+                      if (zones.length === 0) return null;
+                      return (
+                        <p className="mt-1 text-[11px] font-semibold" style={{ color: 'var(--ok)' }}>
+                          Échauffement : {zones.join(' · ')}
+                        </p>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -652,21 +670,28 @@ export function WorkoutManagerPanel({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold" style={{ color: 'var(--muted)' }}>
+                  <label
+                    htmlFor="manager-edit-duration-input"
+                    className="mb-1 block text-[11px] font-bold"
+                    style={{ color: 'var(--muted)' }}
+                  >
                     Durée (min)
                   </label>
-                  <input
-                    type="number"
+                  <NumericInput
+                    id="manager-edit-duration-input"
+                    value={editing.durationMin}
                     min={10}
                     max={180}
-                    value={editing.durationMin}
-                    onChange={(e) =>
+                    fallback={40}
+                    ariaLabel="Durée de la séance en minutes"
+                    onChange={(next) => {
+                      if (next === undefined) return;
                       setEditing({
                         ...editing,
-                        durationMin: Math.min(180, Math.max(10, Number(e.target.value) || 40)),
-                      })
-                    }
-                    className="font-mono-num min-h-[48px] w-full rounded-xl border px-3 text-xs font-bold"
+                        durationMin: next,
+                      });
+                    }}
+                    className="font-mono-num min-h-[48px] w-full rounded-xl border px-3 text-base font-bold"
                     style={{
                       backgroundColor: 'var(--surface-muted)',
                       borderColor: 'var(--border)',
@@ -751,8 +776,10 @@ export function WorkoutManagerPanel({
                         <p className="truncate text-xs font-extrabold" style={{ color: 'var(--ink)' }}>
                           {idx + 1}. {ex?.shortName ?? blk.exerciseId}
                         </p>
-                        <p className="text-[10px] font-medium" style={{ color: 'var(--muted)' }}>
-                          {SECTION_SHORT[blk.section]}
+                        <p className="text-[10px] font-medium" style={{ color: blk.section === 'warmup' ? 'var(--ok)' : 'var(--muted)' }}>
+                          {blk.section === 'warmup'
+                            ? 'Zone d’échauffement — regroupée automatiquement en début de séance'
+                            : SECTION_SHORT[blk.section]}
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
@@ -761,7 +788,7 @@ export function WorkoutManagerPanel({
                           aria-label="Monter"
                           disabled={idx === 0}
                           onClick={() => moveEditingBlock(idx, -1)}
-                          className="flex h-10 w-10 items-center justify-center rounded-xl border disabled:opacity-35"
+                          className="flex h-12 w-12 items-center justify-center rounded-xl border disabled:opacity-35"
                           style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
                         >
                           <ArrowUp size={15} />
@@ -771,7 +798,7 @@ export function WorkoutManagerPanel({
                           aria-label="Descendre"
                           disabled={idx === editing.blocks.length - 1}
                           onClick={() => moveEditingBlock(idx, 1)}
-                          className="flex h-10 w-10 items-center justify-center rounded-xl border disabled:opacity-35"
+                          className="flex h-12 w-12 items-center justify-center rounded-xl border disabled:opacity-35"
                           style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
                         >
                           <ArrowDown size={15} />
@@ -781,7 +808,7 @@ export function WorkoutManagerPanel({
                           aria-label="Retirer"
                           disabled={editing.blocks.length <= 1}
                           onClick={() => removeEditingBlock(idx)}
-                          className="flex h-10 w-10 items-center justify-center rounded-xl border disabled:opacity-35"
+                          className="flex h-12 w-12 items-center justify-center rounded-xl border disabled:opacity-35"
                           style={{ borderColor: 'var(--border)', color: 'var(--danger)' }}
                         >
                           <Trash2 size={15} />
@@ -789,22 +816,26 @@ export function WorkoutManagerPanel({
                       </div>
                     </div>
 
-                    <div className={`grid gap-2 ${ex?.metricType === 'weighted_reps' ? 'grid-cols-4' : 'grid-cols-3'}`}>
+                    <div className={`grid gap-2 ${ex?.metricType === 'weighted_reps' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
                       <div>
-                        <span className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>Séries</span>
-                        <input
-                          type="number"
+                        <label htmlFor={`manager-block-sets-${idx}`} className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
+                          Séries
+                        </label>
+                        <NumericInput
+                          id={`manager-block-sets-${idx}`}
+                          value={blk.sets}
                           min={1}
                           max={8}
-                          value={blk.sets}
-                          onChange={(e) => {
-                            const nextSets = Math.min(8, Math.max(1, Number(e.target.value) || 1));
+                          fallback={3}
+                          ariaLabel="Nombre de séries"
+                          onChange={(nextSets) => {
+                            if (nextSets === undefined) return;
                             updateEditingBlock(idx, {
                               sets: nextSets,
                               ...(blk.circuitMode === 'interval_30_10' ? { circuitRounds: nextSets } : {}),
                             });
                           }}
-                          className="font-mono-num min-h-[42px] w-full rounded-xl border px-2 text-xs font-bold"
+                          className="font-mono-num min-h-[48px] w-full rounded-xl border px-2 text-base font-bold"
                           style={{
                             backgroundColor: 'var(--surface)',
                             borderColor: 'var(--border)',
@@ -813,20 +844,21 @@ export function WorkoutManagerPanel({
                         />
                       </div>
                       <div>
-                        <span className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
+                        <label htmlFor={`manager-block-reps-${idx}`} className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
                           {ex?.metricType === 'isometric_sec' ? 'Sec' : 'Reps'}
-                        </span>
-                        <input
-                          type="number"
+                        </label>
+                        <NumericInput
+                          id={`manager-block-reps-${idx}`}
+                          value={blk.repsOrSec}
                           min={1}
                           max={300}
-                          value={blk.repsOrSec}
-                          onChange={(e) =>
-                            updateEditingBlock(idx, {
-                              repsOrSec: Math.min(300, Math.max(1, Number(e.target.value) || 1)),
-                            })
-                          }
-                          className="font-mono-num min-h-[42px] w-full rounded-xl border px-2 text-xs font-bold"
+                          fallback={10}
+                          ariaLabel={ex?.metricType === 'isometric_sec' ? 'Secondes' : 'Répétitions'}
+                          onChange={(nextVal) => {
+                            if (nextVal === undefined) return;
+                            updateEditingBlock(idx, { repsOrSec: nextVal });
+                          }}
+                          className="font-mono-num min-h-[48px] w-full rounded-xl border px-2 text-base font-bold"
                           style={{
                             backgroundColor: 'var(--surface)',
                             borderColor: 'var(--border)',
@@ -836,22 +868,23 @@ export function WorkoutManagerPanel({
                       </div>
                       {ex?.metricType === 'weighted_reps' ? (
                         <div>
-                          <span className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>Lest (kg)</span>
-                          <input
-                            type="number"
+                          <label htmlFor={`manager-block-load-${idx}`} className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
+                            Lest (kg)
+                          </label>
+                          <NumericInput
+                            id={`manager-block-load-${idx}`}
+                            value={blk.targetLoadKg}
                             min={0}
                             max={200}
                             step={2.5}
+                            allowDecimal
+                            allowEmpty
                             placeholder="Auto"
-                            value={blk.targetLoadKg ?? ''}
-                            onChange={(e) => {
-                              const raw = e.target.value.trim();
-                              updateEditingBlock(idx, {
-                                targetLoadKg:
-                                  raw === '' ? undefined : Math.min(200, Math.max(0, Number(raw) || 0)),
-                              });
-                            }}
-                            className="font-mono-num min-h-[42px] w-full rounded-xl border px-2 text-xs font-bold"
+                            ariaLabel="Lest cible en kg"
+                            onChange={(nextLoad) =>
+                              updateEditingBlock(idx, { targetLoadKg: nextLoad })
+                            }
+                            className="font-mono-num min-h-[48px] w-full rounded-xl border px-2 text-base font-bold"
                             style={{
                               backgroundColor: 'var(--surface)',
                               borderColor: 'var(--border)',
@@ -861,18 +894,21 @@ export function WorkoutManagerPanel({
                         </div>
                       ) : null}
                       <div>
-                        <span className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>Repos (s)</span>
-                        <input
-                          type="number"
+                        <label htmlFor={`manager-block-rest-${idx}`} className="text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
+                          Repos (s)
+                        </label>
+                        <NumericInput
+                          id={`manager-block-rest-${idx}`}
+                          value={blk.restSec}
                           min={0}
                           max={360}
-                          value={blk.restSec}
-                          onChange={(e) =>
-                            updateEditingBlock(idx, {
-                              restSec: Math.min(360, Math.max(0, Number(e.target.value) || 0)),
-                            })
-                          }
-                          className="font-mono-num min-h-[42px] w-full rounded-xl border px-2 text-xs font-bold"
+                          fallback={90}
+                          ariaLabel="Temps de repos en secondes"
+                          onChange={(nextRest) => {
+                            if (nextRest === undefined) return;
+                            updateEditingBlock(idx, { restSec: nextRest });
+                          }}
+                          className="font-mono-num min-h-[48px] w-full rounded-xl border px-2 text-base font-bold"
                           style={{
                             backgroundColor: 'var(--surface)',
                             borderColor: 'var(--border)',
@@ -906,7 +942,7 @@ export function WorkoutManagerPanel({
                                 },
                           )
                         }
-                        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold"
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold"
                         style={{
                           backgroundColor: inCircuit ? 'var(--skill-soft)' : 'var(--surface)',
                           borderColor: inCircuit ? 'var(--skill)' : 'var(--border)',
@@ -930,7 +966,7 @@ export function WorkoutManagerPanel({
                                   : { circuitWorkSec: 30, circuitRestSec: 10 }),
                               })
                             }
-                            className="min-h-[38px] rounded-xl border px-2.5 text-[11px] font-bold"
+                            className="min-h-[44px] rounded-xl border px-2.5 text-[11px] font-bold"
                             style={{
                               backgroundColor: 'var(--surface)',
                               borderColor: 'var(--border)',
@@ -941,17 +977,18 @@ export function WorkoutManagerPanel({
                           </button>
                           <label className="inline-flex items-center gap-1 text-[10px] font-bold" style={{ color: 'var(--muted)' }}>
                             Tours
-                            <input
-                              type="number"
+                            <NumericInput
+                              id={`manager-block-rounds-${idx}`}
+                              value={blk.circuitRounds ?? 3}
                               min={1}
                               max={6}
-                              value={blk.circuitRounds ?? 3}
-                              onChange={(e) =>
-                                updateEditingBlock(idx, {
-                                  circuitRounds: Math.min(6, Math.max(1, Number(e.target.value) || 1)),
-                                })
-                              }
-                              className="font-mono-num h-[38px] w-14 rounded-xl border px-2 text-xs font-bold"
+                              fallback={3}
+                              ariaLabel="Nombre de tours du circuit"
+                              onChange={(nextRounds) => {
+                                if (nextRounds === undefined) return;
+                                updateEditingBlock(idx, { circuitRounds: nextRounds });
+                              }}
+                              className="font-mono-num h-[48px] w-16 rounded-xl border px-2 text-center text-base font-bold"
                               style={{
                                 backgroundColor: 'var(--surface)',
                                 borderColor: 'var(--border)',

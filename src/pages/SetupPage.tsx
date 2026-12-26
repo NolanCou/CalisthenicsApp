@@ -45,7 +45,7 @@ export function SetupPage({
     switchBlock,
     switchEquipmentProfile,
     saveCustomEquipmentProfile,
-    swapCycleDays,
+    moveCycleDay,
     assignTemplateToCycleDay,
     appendTemplateToCycle,
     resizeCycle,
@@ -161,7 +161,7 @@ export function SetupPage({
           todayCycleInfo={todayCycleInfo}
           templates={workoutTemplates}
           climbingLogs={climbingLogs}
-          onSwapDays={swapCycleDays}
+          onMoveDay={moveCycleDay}
           onAssignSlot={assignTemplateToCycleDay}
           onResizeCycle={resizeCycle}
           onRemoveDay={removeCycleDay}

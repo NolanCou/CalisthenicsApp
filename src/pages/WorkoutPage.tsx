@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Timer,
   TrendingUp,
@@ -31,6 +32,7 @@ import {
   generateWorkoutSession,
   getProgrammingPhase,
   getSessionTitle,
+  getWarmupZonesForSession,
   type TrainableSessionType,
 } from '../domain/index.js';
 import type {
@@ -60,6 +62,7 @@ import {
 } from '../components/workout/CircuitIntervalModal.tsx';
 import { ExerciseSheet, type ExerciseSheetTab } from '../components/workout/ExerciseSheet.tsx';
 import { WorkoutSummaryView } from '../components/workout/WorkoutSummaryView.tsx';
+import { AiWorkoutLogSheet } from '../components/workout/AiWorkoutLogSheet.tsx';
 
 type WorkoutPhase = 'lobby' | 'active' | 'summary' | 'completed';
 type AddExerciseFilter = 'all' | 'push' | 'pull' | 'skill' | 'core_prehab';
@@ -71,6 +74,7 @@ interface WorkoutPageProps {
   onNavigateSetup: () => void;
   onNavigateWorkoutManager?: () => void;
   onNavigateProgress: () => void;
+  onNavigateCoach?: () => void;
 }
 
 const ADD_EXERCISE_FILTERS: Array<{ value: AddExerciseFilter; label: string }> = [
@@ -138,8 +142,12 @@ export function WorkoutPage({
   onNavigateSetup,
   onNavigateWorkoutManager,
   onNavigateProgress,
+  onNavigateCoach,
 }: WorkoutPageProps) {
   const {
+    user,
+    aiKeyStatus,
+    getIdToken,
     profile,
     equipmentProfiles,
     activeEquipmentProfile,
@@ -159,6 +167,7 @@ export function WorkoutPage({
     toggleTheme,
     switchEquipmentProfile,
     submitCheckin,
+    logClimbing,
     toggleActiveExercise,
     swapExerciseForToday,
     assignTemplateToCycleDay,
@@ -176,6 +185,9 @@ export function WorkoutPage({
   const [activeExerciseIndex, setActiveExerciseIndex] = useState(0);
   const [circuitRoundIdx, setCircuitRoundIdx] = useState(0);
   const [showWarmupsMap, setShowWarmupsMap] = useState<Record<string, boolean>>({});
+  const [showPreviewWarmupDetails, setShowPreviewWarmupDetails] = useState(false);
+  const [showActiveWarmupDetails, setShowActiveWarmupDetails] = useState(false);
+  const [showAiLogSheet, setShowAiLogSheet] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const timerStartRef = useRef<number | null>(null);
 
@@ -364,12 +376,35 @@ export function WorkoutPage({
     ? READINESS_LABELS[activeCheckin.computedMode]
     : null;
 
+  const warmupInfo = useMemo(() => {
+    if (!draftSession) return { zones: [] as string[], warmupBlocks: [] as PlannedExerciseBlock[] };
+    return getWarmupZonesForSession(draftSession.exercises, catalogMap, draftSession.sessionType);
+  }, [draftSession, catalogMap]);
+
+  const mainExerciseIndices = useMemo(() => {
+    if (!draftSession) return [] as number[];
+    const nonWarmup = draftSession.exercises
+      .map((blk, idx) => ({ blk, idx }))
+      .filter(({ blk }) => blk.section !== 'warmup')
+      .map(({ idx }) => idx);
+    return nonWarmup.length > 0 ? nonWarmup : draftSession.exercises.map((_, idx) => idx);
+  }, [draftSession]);
+
+  const allWarmupsDone = useMemo(() => {
+    if (!draftSession || warmupInfo.warmupBlocks.length === 0) return false;
+    const allSets = warmupInfo.warmupBlocks.flatMap((blk) => blk.sets);
+    return allSets.length > 0 && allSets.every((s) => Boolean(s.completedAt));
+  }, [draftSession, warmupInfo.warmupBlocks]);
+
   const { completedSetsCount, totalWorkingSetsCount, cleanSetsCount } = useMemo(() => {
     if (!draftSession) return { completedSetsCount: 0, totalWorkingSetsCount: 0, cleanSetsCount: 0 };
     let done = 0;
     let total = 0;
     let clean = 0;
     for (const blk of draftSession.exercises) {
+      if (blk.section === 'warmup' && mainExerciseIndices.length < draftSession.exercises.length) {
+        continue;
+      }
       for (const s of blk.sets) {
         if (s.isWarmup) continue;
         total += 1;
@@ -380,7 +415,7 @@ export function WorkoutPage({
       }
     }
     return { completedSetsCount: done, totalWorkingSetsCount: total, cleanSetsCount: clean };
-  }, [draftSession]);
+  }, [draftSession, mainExerciseIndices.length]);
 
   const cleanRatePct =
     completedSetsCount > 0 ? Math.round((cleanSetsCount / completedSetsCount) * 100) : null;
@@ -402,7 +437,34 @@ export function WorkoutPage({
     });
   }, [catalog, poolOnlyInAdd, activePoolSet, addSearch, addFilter]);
 
-  function handleStartWorkout(startAtIndex = 0) {
+  function handleToggleAllWarmupsDone() {
+    unlockAudio();
+    const markDone = !allWarmupsDone;
+    const nowIso = new Date().toISOString();
+    setDraftSession((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        exercises: prev.exercises.map((blk) =>
+          blk.section !== 'warmup'
+            ? blk
+            : {
+                ...blk,
+                sets: blk.sets.map((s) => ({
+                  ...s,
+                  completedAt: markDone ? nowIso : undefined,
+                  actualLoadKg: s.actualLoadKg ?? s.targetLoadKg,
+                  actualRepsOrSec: s.actualRepsOrSec ?? s.targetRepsOrSec,
+                })),
+              },
+        ),
+        startedAt: prev.startedAt ?? nowIso,
+        updatedAt: nowIso,
+      };
+    });
+  }
+
+  function handleStartWorkout(startAtIndex?: number) {
     if (!draftSession) {
       setSelectedTemplateId('tpl-pull-force');
       return;
@@ -412,7 +474,8 @@ export function WorkoutPage({
       setDraftSession({ ...draftSession, startedAt: new Date().toISOString() });
     }
     timerStartRef.current = Date.now() - elapsedSeconds * 1000;
-    setActiveExerciseIndex(Math.min(startAtIndex, Math.max(0, draftSession.exercises.length - 1)));
+    const targetIdx = startAtIndex ?? mainExerciseIndices[0] ?? 0;
+    setActiveExerciseIndex(Math.min(targetIdx, Math.max(0, draftSession.exercises.length - 1)));
     setPhase('active');
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }
@@ -931,7 +994,7 @@ export function WorkoutPage({
               variant="primary"
               size="lg"
               fullWidth
-              onClick={() => handleStartWorkout(0)}
+              onClick={() => handleStartWorkout()}
             >
               <Play size={19} fill="currentColor" />
               {!draftSession
@@ -939,6 +1002,16 @@ export function WorkoutPage({
                 : completedSetsCount > 0
                   ? `Reprendre (${completedSetsCount}/${totalWorkingSetsCount} séries)`
                   : 'Lancer l’entraînement'}
+            </Button>
+
+            <Button
+              id="workout-ai-dictate-lobby-btn"
+              variant="skill"
+              fullWidth
+              onClick={() => setShowAiLogSheet(true)}
+            >
+              <Sparkles size={16} />
+              Dicter / Logger par IA
             </Button>
 
             <div className="grid grid-cols-2 gap-2">
@@ -969,21 +1042,99 @@ export function WorkoutPage({
             </div>
           </Card>
 
-          {/* Compact preview list of exercises with visual Circuit Grouping */}
+          {/* Compact preview list of exercises with grouped Warmup Zone + visual Circuit Grouping */}
           {draftSession ? (
-            <Card id="workout-preview-list" className="surface-card">
-              <div className="mb-2.5 flex items-center justify-between gap-2">
+            <Card id="workout-preview-list" className="surface-card space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                  Aperçu du programme ({draftSession.exercises.length})
+                  Aperçu du programme ({mainExerciseIndices.length} exos)
                 </h3>
                 <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
                   Touche un exo pour le guide
                 </span>
               </div>
+
+              {warmupInfo.zones.length > 0 ? (
+                <div
+                  id="preview-warmup-zone-card"
+                  className="space-y-2 rounded-2xl border p-3"
+                  style={{
+                    backgroundColor: 'var(--ok-soft)',
+                    borderColor: 'var(--ok)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-extrabold" style={{ color: 'var(--ok)' }}>
+                        Échauffement
+                      </span>
+                      <span className="font-mono-num text-[11px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                        ~8 min
+                      </span>
+                    </div>
+                    {warmupInfo.warmupBlocks.length > 0 ? (
+                      <button
+                        id="preview-warmup-details-toggle"
+                        type="button"
+                        onClick={() => setShowPreviewWarmupDetails((v) => !v)}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold"
+                        style={{
+                          backgroundColor: 'var(--surface)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--ink-secondary)',
+                        }}
+                      >
+                        {showPreviewWarmupDetails ? 'Masquer' : `Détails (${warmupInfo.warmupBlocks.length})`}
+                        {showPreviewWarmupDetails ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {warmupInfo.zones.map((zone) => (
+                      <span
+                        key={zone}
+                        className="rounded-full border px-2.5 py-1 text-[11px] font-bold"
+                        style={{
+                          backgroundColor: 'var(--surface)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--ink)',
+                        }}
+                      >
+                        {zone}
+                      </span>
+                    ))}
+                  </div>
+                  {showPreviewWarmupDetails && warmupInfo.warmupBlocks.length > 0 ? (
+                    <div className="space-y-1.5 pt-1">
+                      {warmupInfo.warmupBlocks.map((wb, wi) => {
+                        const ex = catalogMap.get(wb.exerciseId);
+                        if (!ex) return null;
+                        return (
+                          <button
+                            key={`${wb.exerciseId}-${wi}`}
+                            type="button"
+                            onClick={() => setSheetState({ exercise: ex, tab: 'guide' })}
+                            className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-bold"
+                            style={{
+                              backgroundColor: 'var(--surface)',
+                              borderColor: 'var(--border)',
+                              color: 'var(--ink)',
+                            }}
+                          >
+                            <span className="truncate">{ex.shortName}</span>
+                            <BookOpen size={14} style={{ color: 'var(--ok)' }} className="shrink-0" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
               <div className="space-y-2">
                 {(() => {
                   type PreviewGroup =
-                    | { kind: 'single'; block: PlannedExerciseBlock; idx: number }
+                    | { kind: 'single'; block: PlannedExerciseBlock; idx: number; displayNum: number }
                     | {
                         kind: 'circuit';
                         groupId: string;
@@ -992,15 +1143,18 @@ export function WorkoutPage({
                         mode: 'rounds' | 'interval_30_10';
                         workSec?: number;
                         restSec?: number;
-                        items: Array<{ block: PlannedExerciseBlock; idx: number }>;
+                        items: Array<{ block: PlannedExerciseBlock; idx: number; displayNum: number }>;
                       };
 
                   const groups: PreviewGroup[] = [];
-                  draftSession.exercises.forEach((block, idx) => {
+                  mainExerciseIndices.forEach((idx, pos) => {
+                    const block = draftSession.exercises[idx];
+                    if (!block) return;
+                    const displayNum = pos + 1;
                     if (block.circuitGroupId) {
                       const prev = groups[groups.length - 1];
                       if (prev && prev.kind === 'circuit' && prev.groupId === block.circuitGroupId) {
-                        prev.items.push({ block, idx });
+                        prev.items.push({ block, idx, displayNum });
                       } else {
                         groups.push({
                           kind: 'circuit',
@@ -1010,17 +1164,18 @@ export function WorkoutPage({
                           mode: block.circuitMode ?? 'rounds',
                           workSec: block.circuitWorkSec,
                           restSec: block.circuitRestSec,
-                          items: [{ block, idx }],
+                          items: [{ block, idx, displayNum }],
                         });
                       }
                     } else {
-                      groups.push({ kind: 'single', block, idx });
+                      groups.push({ kind: 'single', block, idx, displayNum });
                     }
                   });
 
                   const renderRow = (
                     block: PlannedExerciseBlock,
                     idx: number,
+                    displayNum: number,
                     stationLetter?: string,
                   ) => {
                     const ex = catalogMap.get(block.exerciseId);
@@ -1074,7 +1229,7 @@ export function WorkoutPage({
                             {doneInBlock >= working.length && working.length > 0 ? (
                               <Check size={14} />
                             ) : (
-                              stationLetter ?? idx + 1
+                              stationLetter ?? displayNum
                             )}
                           </span>
                           <div className="min-w-0">
@@ -1095,7 +1250,7 @@ export function WorkoutPage({
 
                   return groups.map((group, gIdx) => {
                     if (group.kind === 'single') {
-                      return renderRow(group.block, group.idx);
+                      return renderRow(group.block, group.idx, group.displayNum);
                     }
                     const circuitHeader =
                       group.mode === 'interval_30_10'
@@ -1127,7 +1282,12 @@ export function WorkoutPage({
                           </span>
                         </div>
                         {group.items.map((item, sIdx) =>
-                          renderRow(item.block, item.idx, String.fromCharCode(65 + sIdx)),
+                          renderRow(
+                            item.block,
+                            item.idx,
+                            item.displayNum,
+                            String.fromCharCode(65 + sIdx),
+                          ),
                         )}
                       </div>
                     );
@@ -1213,12 +1373,96 @@ export function WorkoutPage({
             </div>
           </div>
 
-          {/* Horizontal exercise stepper rail */}
+          {/* Grouped Warmup Zone banner (1-tap validate + optional guides) */}
+          {warmupInfo.zones.length > 0 ? (
+            <div
+              id="active-warmup-zone-card"
+              className="space-y-2 rounded-2xl border p-3"
+              style={{
+                backgroundColor: allWarmupsDone ? 'var(--surface-muted)' : 'var(--ok-soft)',
+                borderColor: allWarmupsDone ? 'var(--border)' : 'var(--ok)',
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--ok)' }}>
+                    Zone d’échauffement
+                  </p>
+                  <p className="mt-0.5 text-xs font-bold leading-snug" style={{ color: 'var(--ink)' }}>
+                    {warmupInfo.zones.join(' · ')}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {warmupInfo.warmupBlocks.length > 0 ? (
+                    <button
+                      id="active-warmup-guides-toggle"
+                      type="button"
+                      onClick={() => setShowActiveWarmupDetails((v) => !v)}
+                      className="min-h-[40px] rounded-xl border px-2.5 text-[11px] font-bold"
+                      style={{
+                        backgroundColor: 'var(--surface)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--ink-secondary)',
+                      }}
+                    >
+                      {showActiveWarmupDetails ? 'Masquer' : 'Guides'}
+                    </button>
+                  ) : null}
+                  {warmupInfo.warmupBlocks.length > 0 ? (
+                    <button
+                      id="active-warmup-done-btn"
+                      type="button"
+                      aria-pressed={allWarmupsDone}
+                      onClick={handleToggleAllWarmupsDone}
+                      className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-extrabold"
+                      style={{
+                        backgroundColor: allWarmupsDone ? 'var(--ok)' : 'var(--surface)',
+                        borderColor: 'var(--ok)',
+                        color: allWarmupsDone ? '#ffffff' : 'var(--ok)',
+                      }}
+                    >
+                      <Check size={13} strokeWidth={3} />
+                      {allWarmupsDone ? 'Fait' : 'Valider échauff.'}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              {showActiveWarmupDetails && warmupInfo.warmupBlocks.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {warmupInfo.warmupBlocks.map((wb, wi) => {
+                    const ex = catalogMap.get(wb.exerciseId);
+                    if (!ex) return null;
+                    return (
+                      <button
+                        key={`${wb.exerciseId}-${wi}`}
+                        type="button"
+                        onClick={() => setSheetState({ exercise: ex, tab: 'guide' })}
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold"
+                        style={{
+                          backgroundColor: 'var(--surface)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--ink)',
+                        }}
+                      >
+                        <BookOpen size={12} style={{ color: 'var(--ok)' }} />
+                        {ex.shortName}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* Horizontal exercise stepper rail (main exercises only) */}
           <div
             id="workout-exercise-stepper"
             className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar"
           >
-            {draftSession.exercises.map((blk, idx) => {
+            {mainExerciseIndices.map((idx, pos) => {
+              const blk = draftSession.exercises[idx];
+              if (!blk) return null;
               const ex = catalogMap.get(blk.exerciseId);
               const working = blk.sets.filter((s) => !s.isWarmup);
               const allDone = working.length > 0 && working.every((s) => Boolean(s.completedAt));
@@ -1226,7 +1470,7 @@ export function WorkoutPage({
               return (
                 <button
                   key={`${blk.exerciseId}-${idx}`}
-                  id={`workout-step-chip-${idx}`}
+                  id={`workout-step-chip-${pos}`}
                   type="button"
                   aria-current={isCurrent ? 'step' : undefined}
                   onClick={() => setActiveExerciseIndex(idx)}
@@ -1249,7 +1493,7 @@ export function WorkoutPage({
                         : 'var(--ink-secondary)',
                   }}
                 >
-                  <span className="font-mono-num">{allDone && !isCurrent ? <Check size={14} /> : idx + 1}</span>
+                  <span className="font-mono-num">{allDone && !isCurrent ? <Check size={14} /> : pos + 1}</span>
                   <span className="max-w-[96px] truncate">{ex?.shortName ?? 'Exo'}</span>
                 </button>
               );
@@ -1283,7 +1527,10 @@ export function WorkoutPage({
                 : [];
             const currentAllDone =
               workingSets.length > 0 && workingSets.every((s) => Boolean(s.completedAt));
-            const isLastExercise = activeExerciseIndex >= draftSession.exercises.length - 1;
+            const currentMainPos = mainExerciseIndices.indexOf(activeExerciseIndex);
+            const effectivePos = currentMainPos >= 0 ? currentMainPos : 0;
+            const isFirstExercise = effectivePos === 0;
+            const isLastExercise = effectivePos >= mainExerciseIndices.length - 1;
 
             const circuitStations = activeBlock.circuitGroupId
               ? draftSession.exercises
@@ -1391,7 +1638,7 @@ export function WorkoutPage({
                       {SECTION_LABELS[activeBlock.section].title}
                     </Badge>
                     <span className="font-mono-num text-[11px] font-bold" style={{ color: 'var(--muted)' }}>
-                      Exercice {activeExerciseIndex + 1} / {draftSession.exercises.length}
+                      Exercice {effectivePos + 1} / {mainExerciseIndices.length}
                     </span>
                   </div>
 
@@ -1550,9 +1797,10 @@ export function WorkoutPage({
                     id="workout-prev-ex-btn"
                     variant="secondary"
                     size="lg"
-                    disabled={activeExerciseIndex === 0}
+                    disabled={isFirstExercise}
                     onClick={() => {
-                      setActiveExerciseIndex((prev) => Math.max(0, prev - 1));
+                      const prevIdx = mainExerciseIndices[Math.max(0, effectivePos - 1)] ?? 0;
+                      setActiveExerciseIndex(prevIdx);
                       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
                     }}
                   >
@@ -1576,9 +1824,11 @@ export function WorkoutPage({
                       variant={currentAllDone ? 'primary' : 'secondary'}
                       size="lg"
                       onClick={() => {
-                        setActiveExerciseIndex((prev) =>
-                          Math.min(draftSession.exercises.length - 1, prev + 1),
-                        );
+                        const nextIdx =
+                          mainExerciseIndices[
+                            Math.min(mainExerciseIndices.length - 1, effectivePos + 1)
+                          ] ?? activeExerciseIndex;
+                        setActiveExerciseIndex(nextIdx);
                         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
                       }}
                     >
@@ -1610,6 +1860,7 @@ export function WorkoutPage({
             notes={sessionNotes}
             onNotesChange={setSessionNotes}
             onBackToActive={() => setPhase('active')}
+            onOpenAiDictate={() => setShowAiLogSheet(true)}
             onSaveComplete={handleSaveComplete}
             saving={saving}
           />
@@ -1972,6 +2223,48 @@ export function WorkoutPage({
           </div>
         </div>
       </Sheet>
+
+      <AiWorkoutLogSheet
+        open={showAiLogSheet}
+        onClose={() => setShowAiLogSheet(false)}
+        templates={workoutTemplates}
+        catalog={catalog}
+        launchedTemplateId={selectedTemplate?.id}
+        launchedSessionTitle={draftSession?.title}
+        durationMinHint={
+          elapsedSeconds >= 60 ? Math.max(5, Math.round(elapsedSeconds / 60)) : durationMin
+        }
+        ownerId={user?.uid ?? profile.ownerId}
+        equipmentProfileId={activeEquipmentProfile.id}
+        activeBlock={profile.activeBlock}
+        getIdToken={getIdToken}
+        aiKeyConfigured={aiKeyStatus.configured}
+        onSaveWorkoutSession={async (builtSession, fb, notes) => {
+          const ok = await completeWorkoutSession(builtSession, fb, notes);
+          if (ok) {
+            setDraftSession(builtSession);
+            setDurationMin(builtSession.durationMin ?? durationMin);
+            setFeedback(fb);
+            setSessionNotes(notes ?? '');
+            setRestTimer(null);
+            setPhase('completed');
+            window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+          }
+          return ok;
+        }}
+        onApplyToDraft={(builtSession, fb, notes) => {
+          setDraftSession(builtSession);
+          setDurationMin(builtSession.durationMin ?? durationMin);
+          setFeedback(fb);
+          setSessionNotes(notes ?? '');
+          setPhase('summary');
+          window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+        }}
+        onSaveClimbingLog={logClimbing}
+        onOpenCoachTab={() => {
+          onNavigateCoach?.();
+        }}
+      />
     </div>
   );
 }

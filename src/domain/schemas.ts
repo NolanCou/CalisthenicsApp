@@ -592,3 +592,45 @@ export const FullExportBackupSchema = z.object({
   aiHistory: z.array(AiHistoryEntrySchema),
 });
 export type FullExportBackup = z.infer<typeof FullExportBackupSchema>;
+
+export const ParsedWorkoutSetSchema = z.object({
+  loadKg: z.number().min(0).max(200).optional(),
+  repsOrSec: z.number().int().min(1).max(300),
+  isClean: z.boolean().default(true),
+  rpe: z.number().min(1).max(10).optional(),
+  notes: z.string().max(180).optional(),
+});
+export type ParsedWorkoutSet = z.infer<typeof ParsedWorkoutSetSchema>;
+
+export const ParsedWorkoutExerciseSchema = z.object({
+  exerciseId: z.string().min(1).max(120),
+  exerciseName: z.string().min(1).max(120),
+  sets: z.array(ParsedWorkoutSetSchema).min(1).max(12),
+});
+export type ParsedWorkoutExercise = z.infer<typeof ParsedWorkoutExerciseSchema>;
+
+export const ParsedClimbingLogSchema = z.object({
+  durationMin: z.number().int().min(15).max(300),
+  intensityRpe: z.number().min(1).max(10),
+  dominantStyle: ClimbingDominantStyleSchema,
+  fingersState: TrafficLightSchema,
+  elbowsState: TrafficLightSchema,
+  notes: z.string().max(400).optional(),
+});
+export type ParsedClimbingLog = z.infer<typeof ParsedClimbingLogSchema>;
+
+export const ParsedWorkoutLogResultSchema = z.object({
+  kind: z.enum(['workout', 'climbing']),
+  inferredTemplateId: z.string().max(120).optional(),
+  inferredSessionType: SessionTypeSchema.optional(),
+  inferredTitle: z.string().min(1).max(120),
+  differsFromLaunched: z.boolean().default(false),
+  detectionNote: z.string().max(320),
+  durationMin: z.number().int().min(5).max(240),
+  postFeedback: SessionFeedbackSchema.default('calibrated'),
+  summaryNotes: z.string().max(1000).optional(),
+  exercises: z.array(ParsedWorkoutExerciseSchema).max(16).default([]),
+  climbingLog: ParsedClimbingLogSchema.optional(),
+});
+export type ParsedWorkoutLogResult = z.infer<typeof ParsedWorkoutLogResultSchema>;
+

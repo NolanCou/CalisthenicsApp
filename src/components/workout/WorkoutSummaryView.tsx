@@ -1,10 +1,10 @@
-import { ArrowLeft, CheckCircle2, Clock } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock, Sparkles } from 'lucide-react';
 import type {
   Exercise,
   SessionFeedback,
   WorkoutSession,
 } from '../../domain/schemas.js';
-import { Button, Card } from '../ui/Primitives.tsx';
+import { Button, Card, NumericInput } from '../ui/Primitives.tsx';
 import { FEEDBACK_LABELS } from '../ui/domain-labels.ts';
 
 interface WorkoutSummaryViewProps {
@@ -18,6 +18,7 @@ interface WorkoutSummaryViewProps {
   notes: string;
   onNotesChange: (notes: string) => void;
   onBackToActive: () => void;
+  onOpenAiDictate: () => void;
   onSaveComplete: () => Promise<void>;
   saving: boolean;
 }
@@ -35,6 +36,7 @@ export function WorkoutSummaryView({
   notes,
   onNotesChange,
   onBackToActive,
+  onOpenAiDictate,
   onSaveComplete,
   saving,
 }: WorkoutSummaryViewProps) {
@@ -138,15 +140,49 @@ export function WorkoutSummaryView({
             </p>
           </div>
         </div>
+
+        <div className="mt-3">
+          <Button
+            id="summary-ai-dictate-btn"
+            variant="skill"
+            fullWidth
+            onClick={onOpenAiDictate}
+          >
+            <Sparkles size={16} />
+            Dicter à l’IA ce que j’ai fait
+          </Button>
+        </div>
       </Card>
 
       <Card id="session-finish-card">
         <div className="space-y-4">
           {/* Duration */}
-          <div>
-            <div className="mb-2 flex items-center gap-1.5 text-xs font-extrabold" style={{ color: 'var(--ink)' }}>
-              <Clock size={14} style={{ color: 'var(--skill)' }} />
-              Durée enregistrée
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold" style={{ color: 'var(--ink)' }}>
+                <Clock size={14} style={{ color: 'var(--skill)' }} />
+                Durée enregistrée
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--muted)' }}>
+                <NumericInput
+                  id="session-duration-input"
+                  value={durationMin}
+                  min={5}
+                  max={240}
+                  fallback={60}
+                  ariaLabel="Durée exacte en minutes"
+                  onChange={(next) => {
+                    if (next !== undefined) onDurationChange(next);
+                  }}
+                  className="font-mono-num min-h-[44px] w-20 rounded-xl border px-2.5 text-center text-base font-extrabold"
+                  style={{
+                    backgroundColor: 'var(--surface-muted)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--ink)',
+                  }}
+                />
+                min
+              </label>
             </div>
             <div className="grid grid-cols-4 gap-2">
               {DURATION_PRESETS.map((mins) => {
@@ -216,7 +252,7 @@ export function WorkoutSummaryView({
               value={notes}
               onChange={(e) => onNotesChange(e.target.value)}
               placeholder="Ex : coude nickel, adv tuck très propre sur les 2 premières séries..."
-              className="w-full rounded-2xl border p-3 text-sm leading-relaxed"
+              className="w-full rounded-2xl border p-3 text-base leading-relaxed"
               style={{
                 backgroundColor: 'var(--surface-muted)',
                 borderColor: 'var(--border)',

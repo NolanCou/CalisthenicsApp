@@ -14,18 +14,18 @@ Ce dépôt héberge **Apex Calisthenics**, une PWA mobile-first de suivi et de p
 ├── server/
 │   ├── firebase-admin.ts            # Initialisation Admin SDK + verifyIdToken
 │   ├── ai-coach.ts                  # Client @google/genai (AI Studio & Vertex Express AQ.*) + prompts structurés
-│   └── index.ts                     # Express API (/api/health, /api/ai/*, /api/account/training-config) + static dist/
+│   └── index.ts                     # Express API (/api/health, /api/ai/* dont parse-workout-log, /api/account/training-config) + static dist/
 ├── src/
 │   ├── domain/                      # MOTEUR MÉTIER 100 % PUR (zéro dépendance React/Firebase/Node)
-│   │   ├── schemas.ts               # Contrats Zod partagés client / serveur / IA (templates, circuits, config)
+│   │   ├── schemas.ts               # Contrats Zod partagés client / serveur / IA (templates, circuits, config, logs IA)
 │   │   ├── seed-defaults.ts         # Profil initial vérifié, 5 objectifs, matériel, semaine de base
 │   │   ├── calculators.ts           # Disques 2,5 kg, warm-ups auto, e1RM strict, % PDC, plan frames adaptatif
 │   │   ├── progression.ts           # Double progression 2,5 kg, tempo/pause sur plateau, Clean & RPE <= 8.5
 │   │   ├── autoregulation.ts        # Check-in 10 s, impact bloc dévers, Traffic Light 4 sem., deload 5–6 sem.
 │   │   ├── substitution.ts          # Profils matériel, Mode Vacances, pool actif focus, Pin/Exclude, Swap
 │   │   ├── scheduler.ts             # Planificateur 7 jours sous contraintes + replanWeekAfterDayOverride
-│   │   ├── cycle.ts                 # Cycles flexibles N jours (3–28 j), validation & optimisation sous contraintes
-│   │   ├── workout-generator.ts     # Génération séance (templates, circuits, finisher abdos, auto/manuel) + mode Express
+│   │   ├── cycle.ts                 # Cycles flexibles N jours (3–28 j), moveCycleSlot, validation & optimisation
+│   │   ├── workout-generator.ts     # Génération séance, zones d'échauffement, builder log IA & mode Express
 │   │   ├── templates.ts             # 10 séances types par défaut + pool focus initial (32 exos actifs)
 │   │   ├── stats.ts                 # Statistiques cumulées, équivalents fun & jalons/badges
 │   │   └── index.ts                 # Exports publics propres du moteur
@@ -41,11 +41,11 @@ Ce dépôt héberge **Apex Calisthenics**, une PWA mobile-first de suivi et de p
 │   │   ├── video-keyframes.ts       # Extraction adaptative (10–36 frames JPEG selon la durée) depuis .MOV iPhone
 │   │   └── form-video-vault.ts      # Coffre IndexedDB local des 15 clips vidéo récents (comparateur ralenti)
 │   ├── components/                  # Composants tactiles modulaires (>= 48px)
-│   │   ├── workout/                 # Séance guidée, schémas SVG, bilan/notes exos, check-in, chronos iso & 30/10
-│   │   ├── planning/                # CyclePlanner (N jours drag-and-drop), gestionnaire séances/pool focus, escalade, Bloc/Matos
+│   │   ├── workout/                 # Séance guidée, dictée IA (AiWorkoutLogSheet), schémas SVG, bilan, check-in, chronos
+│   │   ├── planning/                # CyclePlanner (N jours insertion drag-and-drop), gestionnaire séances/pool focus, escalade, Bloc/Matos
 │   │   ├── analytics/               # Stats & Fun, Objectifs, Courbes, Traffic Light, PRs, Labo Forme/Vidéos, Outils
 │   │   ├── coach/                   # Chat diff + Apply/Undo, analyseur vidéo, bilan cycle, coffre clé API
-│   │   └── ui/                      # Primitives accessibles (Dark / Soleil Clair)
+│   │   └── ui/                      # Primitives accessibles (Dark / Soleil Clair, NumericInput mobile)
 │   └── pages/                       # Les 4 onglets principaux (WorkoutPage, SetupPage, ProgressPage, CoachPage)
 └── tests/
     ├── unit/                        # Tests Vitest exhaustifs sur src/domain/ et le juge vidéo

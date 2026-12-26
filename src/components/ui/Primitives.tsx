@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, ExternalLink, LogIn, X } from 'lucide-react';
 import type { TrafficLight } from '../../domain/schemas.js';
 import { TRAFFIC_LIGHT_LABELS, getTrafficLightColor } from './domain-labels.ts';
@@ -483,3 +483,141 @@ export function AuthBanner({
     </div>
   );
 }
+
+export interface NumericInputProps {
+  id?: string;
+  value: number | undefined;
+  onChange: (next: number | undefined) => void;
+  min: number;
+  max: number;
+  step?: number;
+  allowDecimal?: boolean;
+  allowEmpty?: boolean;
+  fallback?: number;
+  placeholder?: string;
+  ariaLabel?: string;
+  className?: string;
+  style?: React.CSSProperties;
+  disabled?: boolean;
+}
+
+function formatNumericDraft(value: number | undefined, allowDecimal: boolean): string {
+  if (value === undefined || !Number.isFinite(value)) return '';
+  if (!allowDecimal) return String(Math.round(value));
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 10) / 10);
+}
+
+export function NumericInput({
+  id,
+  value,
+  onChange,
+  min,
+  max,
+  step,
+  allowDecimal = false,
+  allowEmpty = false,
+  fallback,
+  placeholder,
+  ariaLabel,
+  className = '',
+  style,
+  disabled = false,
+}: NumericInputProps) {
+  const [draft, setDraft] = useState<string>(() => formatNumericDraft(value, allowDecimal));
+  const focusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!focusedRef.current) {
+      setDraft(formatNumericDraft(value, allowDecimal));
+    }
+  }, [value, allowDecimal]);
+
+  function clampNumber(raw: number): number {
+    const clamped = Math.min(max, Math.max(min, raw));
+    return allowDecimal ? Math.round(clamped * 10) / 10 : Math.round(clamped);
+  }
+
+  function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const raw = e.target.value;
+    const validPattern = allowDecimal ? /^[0-9]*([.,][0-9]*)?$/ : /^[0-9]*$/;
+    if (!validPattern.test(raw)) return;
+
+    setDraft(raw);
+    const trimmed = raw.trim();
+    if (trimmed === '') {
+      if (allowEmpty) onChange(undefined);
+      return;
+    }
+    if (trimmed.endsWith('.') || trimmed.endsWith(',')) return;
+
+    const parsed = Number(trimmed.replace(',', '.'));
+    if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+      onChange(allowDecimal ? Math.round(parsed * 10) / 10 : Math.round(parsed));
+    }
+  }
+
+  function handleFocus(e: React.FocusEvent<HTMLInputElement>) {
+    focusedRef.current = true;
+    const input = e.currentTarget;
+    requestAnimationFrame(() => {
+      try {
+        input.select();
+      } catch {
+        // Ignore selection errors on unsupported mobile contexts.
+      }
+    });
+  }
+
+  function handleBlur() {
+    focusedRef.current = false;
+    const trimmed = draft.trim();
+    if (trimmed === '') {
+      if (allowEmpty) {
+        onChange(undefined);
+        setDraft('');
+      } else {
+        const next = clampNumber(fallback ?? min);
+        onChange(next);
+        setDraft(formatNumericDraft(next, allowDecimal));
+      }
+      return;
+    }
+    const parsed = Number(trimmed.replace(',', '.'));
+    if (!Number.isFinite(parsed)) {
+      if (allowEmpty) {
+        onChange(undefined);
+        setDraft('');
+      } else {
+        const next = clampNumber(fallback ?? min);
+        onChange(next);
+        setDraft(formatNumericDraft(next, allowDecimal));
+      }
+      return;
+    }
+    const clamped = clampNumber(parsed);
+    onChange(clamped);
+    setDraft(formatNumericDraft(clamped, allowDecimal));
+  }
+
+  return (
+    <input
+      id={id}
+      type="text"
+      inputMode={allowDecimal ? 'decimal' : 'numeric'}
+      pattern={allowDecimal ? undefined : '[0-9]*'}
+      step={step}
+      autoComplete="off"
+      enterKeyHint="done"
+      value={draft}
+      disabled={disabled}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      onFocus={handleFocus}
+      onChange={handleChange}
+      onBlur={handleBlur}
+      className={className}
+      style={style}
+    />
+  );
+}
+

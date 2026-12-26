@@ -42,7 +42,7 @@ export const EQUIPMENT_LABELS: Record<
   free_wall: {
     label: 'Mur libre',
     shortLabel: 'Mur libre',
-    description: 'Surface murale dégagée pour handstand ventre au mur, HSPU et repères planche.',
+    description: 'Surface murale dégagée pour handstand ventre au mur et HSPU.',
   },
   resistance_bands: {
     label: 'Élastiques de résistance',

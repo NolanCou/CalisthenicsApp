@@ -51,6 +51,7 @@ import {
 import {
   addCycleSlot,
   createDefaultTrainingCycle,
+  moveCycleSlot,
   optimizeTrainingCycle,
   removeCycleSlot,
   resizeTrainingCycle,
@@ -227,6 +228,7 @@ export interface TrainingContextValue {
   assignTemplateToCycleDay: (dayIndex: number, slotPatch: Partial<CycleSlot>) => Promise<boolean>;
   appendTemplateToCycle: (templateId: string) => Promise<boolean>;
   swapCycleDays: (idxA: number, idxB: number) => Promise<boolean>;
+  moveCycleDay: (fromIdx: number, toIdx: number) => Promise<boolean>;
   resizeCycle: (newLengthDays: number) => Promise<boolean>;
   removeCycleDay: (dayIndex: number) => Promise<boolean>;
   setCycleTodayIndex: (dayIndex: number) => Promise<boolean>;
@@ -2618,6 +2620,17 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     [trainingCycle, updateTrainingCycle],
   );
 
+  const moveCycleDay = useCallback(
+    async (fromIdx: number, toIdx: number): Promise<boolean> => {
+      const nextCycle = moveCycleSlot(trainingCycle, fromIdx, toIdx);
+      return updateTrainingCycle(
+        nextCycle,
+        `Jour ${fromIdx + 1} déplacé en position ${toIdx + 1}.`,
+      );
+    },
+    [trainingCycle, updateTrainingCycle],
+  );
+
   const resizeCycle = useCallback(
     async (newLengthDays: number): Promise<boolean> => {
       const nextCycle = resizeTrainingCycle(trainingCycle, newLengthDays);
@@ -2708,6 +2721,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     assignTemplateToCycleDay,
     appendTemplateToCycle,
     swapCycleDays,
+    moveCycleDay,
     resizeCycle,
     removeCycleDay,
     setCycleTodayIndex,

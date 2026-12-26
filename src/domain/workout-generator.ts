@@ -1,6 +1,7 @@
 import { computeCheckinMode, computeTendonTrafficLight } from './autoregulation.js';
 import { generateWarmupSets, roundToIncrement } from './calculators.js';
 import { computeSkillProgression, computeWeightedProgression } from './progression.js';
+import { WorkoutSessionSchema } from './schemas.js';
 import { resolveExerciseForEquipment } from './substitution.js';
 import type {
   AbsFinisherMode,
@@ -10,11 +11,14 @@ import type {
   EquipmentProfile,
   Exercise,
   ExercisePreference,
+  ParsedWorkoutLogResult,
   PlannedExerciseBlock,
   ReadinessMode,
+  SessionType,
   TempoOrPauseTag,
   TendonCheckin,
   TendonZone,
+  TrainingBlock,
   WorkoutSession,
   WorkoutSet,
   WorkoutTemplate,
@@ -1140,4 +1144,181 @@ export function applyExpressModeToSession(session: WorkoutSession): WorkoutSessi
     updatedAt: new Date().toISOString(),
   };
 }
+
+const WARMUP_ZONE_BY_EXERCISE_ID: Record<string, string> = {
+  'warmup-wrist-prep': 'Poignets',
+  'warmup-scap-cars-band': 'Épaules & scapulas',
+  'warmup-scap-cars-floor': 'Épaules & scapulas',
+  'warmup-thoracic-shoulder-opener': 'Ouverture épaules / thoracique',
+  'warmup-elbow-bicep-glide': 'Coudes & biceps',
+  'warmup-straddle-pancake': 'Hanches / straddle',
+};
+
+const DEFAULT_WARMUP_ZONES_BY_SESSION: Record<SessionType, string[]> = {
+  pull_force_mu: ['Poignets', 'Épaules & scapulas', 'Coudes & biceps'],
+  push_1_planche_hspu: ['Poignets', 'Épaules & scapulas', 'Ouverture épaules'],
+  push_2_planche_dips: ['Poignets', 'Épaules & scapulas', 'Ouverture épaules'],
+  bonus_6: ['Poignets', 'Épaules & scapulas'],
+  climbing: ['Doigts & avant-bras', 'Épaules & scapulas', 'Poignets'],
+  rest: [],
+};
+
+function mapWarmupExerciseToZone(
+  exerciseId: string,
+  catalogMap: Map<string, Exercise>,
+): string {
+  const mapped = WARMUP_ZONE_BY_EXERCISE_ID[exerciseId];
+  if (mapped) return mapped;
+  const ex = catalogMap.get(exerciseId);
+  if (ex) {
+    return ex.primaryMuscles[0] ?? ex.shortName;
+  }
+  return 'Mobilité générale';
+}
+
+export function getWarmupZonesForSession(
+  blocks: PlannedExerciseBlock[],
+  catalogMap: Map<string, Exercise>,
+  sessionType?: SessionType,
+): { zones: string[]; warmupBlocks: PlannedExerciseBlock[] } {
+  const warmupBlocks = blocks.filter((b) => b.section === 'warmup');
+  const seen = new Set<string>();
+  const zones: string[] = [];
+
+  for (const block of warmupBlocks) {
+    const label = mapWarmupExerciseToZone(block.exerciseId, catalogMap);
+    if (!seen.has(label)) {
+      seen.add(label);
+      zones.push(label);
+    }
+  }
+
+  if (zones.length === 0 && sessionType) {
+    const defaults = DEFAULT_WARMUP_ZONES_BY_SESSION[sessionType];
+    for (const label of defaults) {
+      if (!seen.has(label)) {
+        seen.add(label);
+        zones.push(label);
+      }
+    }
+  }
+
+  return { zones, warmupBlocks };
+}
+
+export function getWarmupZonesForTemplate(
+  template: WorkoutTemplate,
+  catalogMap: Map<string, Exercise>,
+): string[] {
+  const seen = new Set<string>();
+  const zones: string[] = [];
+
+  for (const block of template.blocks) {
+    if (block.section !== 'warmup') continue;
+    const label = mapWarmupExerciseToZone(block.exerciseId, catalogMap);
+    if (!seen.has(label)) {
+      seen.add(label);
+      zones.push(label);
+    }
+  }
+
+  if (zones.length === 0 && template.category !== 'abs') {
+    return [...DEFAULT_WARMUP_ZONES_BY_SESSION[template.baseSessionType]];
+  }
+  return zones;
+}
+
+export function buildCompletedSessionFromAiLog(
+  parsed: ParsedWorkoutLogResult,
+  params: {
+    ownerId: string;
+    scheduledDate: string;
+    equipmentProfileId: string;
+    blockSnapshot?: TrainingBlock;
+    catalog: Exercise[];
+    nowIso?: string;
+  },
+): WorkoutSession {
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const catalogMap = new Map(params.catalog.map((e) => [e.id, e]));
+  const sessionId = `ai-log-${Date.now().toString(36)}`;
+
+  const resolvedSessionType: TrainableSessionType =
+    parsed.inferredSessionType === 'pull_force_mu' ||
+    parsed.inferredSessionType === 'push_1_planche_hspu' ||
+    parsed.inferredSessionType === 'push_2_planche_dips' ||
+    parsed.inferredSessionType === 'bonus_6'
+      ? parsed.inferredSessionType
+      : 'bonus_6';
+
+  const blocks: PlannedExerciseBlock[] = [];
+  for (const entry of parsed.exercises) {
+    if (blocks.length >= 16) break;
+    const ex = catalogMap.get(entry.exerciseId);
+    if (!ex) continue;
+
+    const section: PlannedExerciseBlock['section'] =
+      ex.movementPattern === 'warmup'
+        ? 'warmup'
+        : ex.category === 'handstand_skill'
+          ? 'handstand_fresh'
+          : ex.category === 'front_lever_bonus'
+            ? 'bonus_fl'
+            : ex.category === 'compression_core' || ex.category === 'prehab'
+              ? 'accessory_core_prehab'
+              : 'main';
+
+    const sets: WorkoutSet[] = entry.sets.slice(0, 12).map((s, sIdx) => {
+      const loadKg =
+        ex.metricType === 'weighted_reps'
+          ? Math.max(0, Math.min(200, Math.round((s.loadKg ?? 0) * 10) / 10))
+          : 0;
+      const repsOrSec = clampInt(s.repsOrSec, 1, 300);
+      return {
+        id: `${sessionId}-${blocks.length + 1}-${sIdx + 1}`,
+        exerciseId: ex.id,
+        setOrder: sIdx + 1,
+        isWarmup: section === 'warmup',
+        targetLoadKg: loadKg,
+        targetRepsOrSec: repsOrSec,
+        actualLoadKg: loadKg,
+        actualRepsOrSec: repsOrSec,
+        tempoOrPauseTag: ex.metricType === 'isometric_sec' ? 'strict_iso' : 'standard',
+        isClean: s.isClean,
+        ...(s.rpe !== undefined ? { rpe: Math.max(1, Math.min(10, s.rpe)) } : {}),
+        ...(s.notes ? { notes: truncate(s.notes, 200) } : {}),
+        restSec: ex.defaultRestSec,
+        completedAt: nowIso,
+      };
+    });
+
+    if (sets.length === 0) continue;
+    blocks.push({
+      exerciseId: ex.id,
+      section,
+      progressionCue: 'Enregistré depuis ton compte-rendu dicté / écrit.',
+      sets,
+    });
+  }
+
+  return WorkoutSessionSchema.parse({
+    id: sessionId,
+    ownerId: params.ownerId,
+    scheduledDate: params.scheduledDate.slice(0, 10),
+    sessionType: resolvedSessionType,
+    title: truncate(parsed.inferredTitle.trim() || 'Séance dictée', 120),
+    blockSnapshot: params.blockSnapshot ?? 'planche_hspu',
+    equipmentProfileIdSnapshot: params.equipmentProfileId,
+    mode: 'standard',
+    isDeload: false,
+    durationMin: clampInt(parsed.durationMin, 5, 360),
+    exercises: blocks,
+    postFeedback: parsed.postFeedback,
+    ...(parsed.summaryNotes?.trim() ? { notes: truncate(parsed.summaryNotes.trim(), 1000) } : {}),
+    startedAt: nowIso,
+    completedAt: nowIso,
+    updatedAt: nowIso,
+  });
+}
+
 

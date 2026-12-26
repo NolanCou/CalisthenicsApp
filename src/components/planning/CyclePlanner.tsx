@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   AlertTriangle,
-  ArrowLeftRight,
+  ArrowDown,
+  ArrowUp,
   CalendarDays,
   GripVertical,
   Minus,
@@ -32,7 +33,7 @@ interface CyclePlannerProps {
   todayCycleInfo: TodayCycleInfo;
   templates: WorkoutTemplate[];
   climbingLogs: ClimbingLog[];
-  onSwapDays: (idxA: number, idxB: number) => Promise<boolean> | void;
+  onMoveDay: (fromIdx: number, toIdx: number) => Promise<boolean> | void;
   onAssignSlot: (dayIndex: number, slotPatch: Partial<CycleSlot>) => Promise<boolean> | void;
   onResizeCycle: (newLengthDays: number) => Promise<boolean> | void;
   onRemoveDay: (dayIndex: number) => Promise<boolean> | void;
@@ -50,12 +51,18 @@ const LENGTH_PRESETS = [
   { days: 14, label: '14 j (2 sem.)' },
 ] as const;
 
+interface RowSnapshot {
+  top: number;
+  height: number;
+  midY: number;
+}
+
 export function CyclePlanner({
   cycle,
   todayCycleInfo,
   templates,
   climbingLogs,
-  onSwapDays,
+  onMoveDay,
   onAssignSlot,
   onResizeCycle,
   onRemoveDay,
@@ -66,14 +73,23 @@ export function CyclePlanner({
   onOpenTemplatesTab,
   onAskAiToAdaptCycle,
 }: CyclePlannerProps) {
-  const [selectedSwapDay, setSelectedSwapDay] = useState<number | null>(null);
   const [editingDayIdx, setEditingDayIdx] = useState<number | null>(null);
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
-  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const [targetInsertIdx, setTargetInsertIdx] = useState<number | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [rowPitch, setRowPitch] = useState(70);
   const [busy, setBusy] = useState(false);
 
-  const dragSourceRef = useRef<number | null>(null);
-  const dragTargetRef = useRef<number | null>(null);
+  const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    sourceIdx: number;
+    startClientY: number;
+    origMidY: number;
+    snapshots: RowSnapshot[];
+    pitch: number;
+    targetIdx: number;
+  } | null>(null);
 
   const templateMap = useMemo(
     () => new Map(templates.map((t) => [t.id, t])),
@@ -85,60 +101,90 @@ export function CyclePlanner({
     [cycle, templates, climbingLogs],
   );
 
-  function findDayIndexAtPoint(clientX: number, clientY: number): number | null {
-    if (typeof document === 'undefined' || !document.elementsFromPoint) {
-      return null;
-    }
-    const stack = document.elementsFromPoint(clientX, clientY);
-    for (const el of stack) {
-      const slotEl = el.closest('[data-cycle-day-index]') as HTMLElement | null;
-      if (slotEl) {
-        const parsed = Number(slotEl.dataset.cycleDayIndex);
-        if (Number.isInteger(parsed) && parsed >= 0 && parsed < cycle.slots.length) {
-          return parsed;
-        }
-      }
-    }
-    return null;
-  }
-
   function handleHandlePointerDown(e: ReactPointerEvent<HTMLButtonElement>, dayIndex: number) {
     if (busy) return;
     e.stopPropagation();
+
+    const snapshots: RowSnapshot[] = cycle.slots.map((_, idx) => {
+      const el = rowRefs.current[idx];
+      if (!el) return { top: 0, height: 62, midY: idx * 70 + 31 };
+      const rect = el.getBoundingClientRect();
+      return {
+        top: rect.top,
+        height: rect.height,
+        midY: rect.top + rect.height / 2,
+      };
+    });
+
+    const firstHeight = snapshots[dayIndex]?.height ?? 62;
+    const measuredPitch =
+      snapshots.length >= 2 && snapshots[1].top > snapshots[0].top
+        ? snapshots[1].top - snapshots[0].top
+        : firstHeight + 8;
+
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragSourceRef.current = dayIndex;
-    dragTargetRef.current = dayIndex;
-    setDraggingIdx(dayIndex);
-    setDragOverIdx(dayIndex);
+    dragStateRef.current = {
+      sourceIdx: dayIndex,
+      startClientY: e.clientY,
+      origMidY: snapshots[dayIndex]?.midY ?? e.clientY,
+      snapshots,
+      pitch: measuredPitch,
+      targetIdx: dayIndex,
+    };
+
     setEditingDayIdx(null);
-    setSelectedSwapDay(null);
+    setRowPitch(measuredPitch);
+    setDragOffsetY(0);
+    setDraggingIdx(dayIndex);
+    setTargetInsertIdx(dayIndex);
+
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(10);
+      } catch {
+        // Ignore vibration permission errors.
+      }
+    }
   }
 
   function handleHandlePointerMove(e: ReactPointerEvent<HTMLButtonElement>) {
-    if (dragSourceRef.current === null) return;
-    const hit = findDayIndexAtPoint(e.clientX, e.clientY);
-    if (hit !== null && hit !== dragTargetRef.current) {
-      dragTargetRef.current = hit;
-      setDragOverIdx(hit);
+    const state = dragStateRef.current;
+    if (!state) return;
+
+    const deltaY = e.clientY - state.startClientY;
+    const draggedCenterY = state.origMidY + deltaY;
+
+    let nextIdx = state.snapshots.length - 1;
+    for (let i = 0; i < state.snapshots.length; i += 1) {
+      if (draggedCenterY < state.snapshots[i].midY) {
+        nextIdx = i;
+        break;
+      }
     }
+    const clampedIdx = Math.max(0, Math.min(state.snapshots.length - 1, nextIdx));
+    state.targetIdx = clampedIdx;
+    setDragOffsetY(deltaY);
+    setTargetInsertIdx(clampedIdx);
   }
 
   async function handleHandlePointerUp(e: ReactPointerEvent<HTMLButtonElement>) {
-    if (dragSourceRef.current === null) return;
-    const source = dragSourceRef.current;
-    const target = findDayIndexAtPoint(e.clientX, e.clientY) ?? dragTargetRef.current;
+    const state = dragStateRef.current;
+    if (!state) return;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    dragSourceRef.current = null;
-    dragTargetRef.current = null;
-    setDraggingIdx(null);
-    setDragOverIdx(null);
+    const fromIdx = state.sourceIdx;
+    const toIdx = state.targetIdx;
 
-    if (target !== null && target !== source) {
+    dragStateRef.current = null;
+    setDraggingIdx(null);
+    setTargetInsertIdx(null);
+    setDragOffsetY(0);
+
+    if (toIdx !== fromIdx) {
       setBusy(true);
       try {
-        await onSwapDays(source, target);
+        await onMoveDay(fromIdx, toIdx);
       } finally {
         setBusy(false);
       }
@@ -146,29 +192,10 @@ export function CyclePlanner({
   }
 
   function handleHandlePointerCancel() {
-    dragSourceRef.current = null;
-    dragTargetRef.current = null;
+    dragStateRef.current = null;
     setDraggingIdx(null);
-    setDragOverIdx(null);
-  }
-
-  async function handleTapDay(dayIndex: number) {
-    if (selectedSwapDay !== null) {
-      if (selectedSwapDay === dayIndex) {
-        setSelectedSwapDay(null);
-        return;
-      }
-      setBusy(true);
-      try {
-        await onSwapDays(selectedSwapDay, dayIndex);
-        setSelectedSwapDay(null);
-        setEditingDayIdx(null);
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-    setEditingDayIdx((prev) => (prev === dayIndex ? null : dayIndex));
+    setTargetInsertIdx(null);
+    setDragOffsetY(0);
   }
 
   async function runBusy(fn: () => Promise<boolean | void> | void) {
@@ -182,16 +209,29 @@ export function CyclePlanner({
 
   const modeLabel = cycle.adaptationMode === 'auto' ? 'Auto-adaptatif' : 'Manuel (fixe)';
 
+  const indicatorTopPx = (() => {
+    const state = dragStateRef.current;
+    if (draggingIdx === null || targetInsertIdx === null || !state || !listRef.current) {
+      return null;
+    }
+    const listTop = listRef.current.getBoundingClientRect().top;
+    if (targetInsertIdx === draggingIdx) return null;
+    if (targetInsertIdx > draggingIdx) {
+      const targetSnap = state.snapshots[targetInsertIdx];
+      return targetSnap ? targetSnap.top - listTop + targetSnap.height + 2 : null;
+    }
+    const targetSnap = state.snapshots[targetInsertIdx];
+    return targetSnap ? targetSnap.top - listTop - 5 : null;
+  })();
+
   return (
     <Card id="cycle-planner-card" className="surface-card space-y-4">
       <SectionHeader
         title="Mon cycle d’entraînement"
         subtitle={
-          draggingIdx !== null
-            ? `Relâche sur un jour pour permuter J${draggingIdx + 1}${dragOverIdx !== null && dragOverIdx !== draggingIdx ? ` ↔ J${dragOverIdx + 1}` : ''}`
-            : selectedSwapDay !== null
-              ? `Choisis le jour à échanger avec J${selectedSwapDay + 1}`
-              : `${cycle.slots.length} jours · ${modeLabel}`
+          draggingIdx !== null && targetInsertIdx !== null
+            ? `Déplacer J${draggingIdx + 1} → position J${targetInsertIdx + 1}`
+            : `${cycle.slots.length} jours · ${modeLabel} · glisse pour réinsérer`
         }
         action={
           <div className="flex shrink-0 items-center gap-1.5">
@@ -330,8 +370,8 @@ export function CyclePlanner({
         </div>
       </div>
 
-      {/* Drag banner */}
-      {draggingIdx !== null ? (
+      {/* Live Drag Banner */}
+      {draggingIdx !== null && targetInsertIdx !== null ? (
         <div
           id="cycle-drag-banner"
           className="flex items-center justify-center gap-2 rounded-2xl border px-3 py-2 text-xs font-extrabold"
@@ -341,12 +381,10 @@ export function CyclePlanner({
             color: 'var(--accent)',
           }}
         >
-          <ArrowLeftRight size={14} />
           <span>
-            Déplacement : J{draggingIdx + 1}
-            {dragOverIdx !== null && dragOverIdx !== draggingIdx
-              ? ` ↔ J${dragOverIdx + 1}`
-              : ' → glisse vers un autre jour'}
+            {targetInsertIdx === draggingIdx
+              ? `Glisse J${draggingIdx + 1} entre deux jours pour le réinsérer`
+              : `Insertion : J${draggingIdx + 1} → position J${targetInsertIdx + 1}`}
           </span>
         </div>
       ) : null}
@@ -383,18 +421,56 @@ export function CyclePlanner({
         </div>
       )}
 
-      {/* Cycle slots list */}
-      <div className="space-y-2">
+      {/* Cycle slots list with insertion drag & drop */}
+      <div ref={listRef} className="relative space-y-2">
+        {indicatorTopPx !== null ? (
+          <div
+            id="cycle-drop-indicator"
+            aria-hidden="true"
+            className="pointer-events-none absolute right-2 left-2 z-20 flex items-center"
+            style={{ top: `${indicatorTopPx}px` }}
+          >
+            <span
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: 'var(--accent)' }}
+            />
+            <span
+              className="h-[3px] flex-1 rounded-full"
+              style={{
+                backgroundColor: 'var(--accent)',
+                boxShadow: '0 0 10px var(--accent)',
+              }}
+            />
+            <span
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: 'var(--accent)' }}
+            />
+          </div>
+        ) : null}
+
         {cycle.slots.map((slot, dayIndex) => {
           const dayLabel = getCycleDayDisplayLabel(cycle, dayIndex);
           const isToday = dayIndex === todayCycleInfo.dayIndex;
           const tpl = slot.kind === 'template' && slot.templateId ? templateMap.get(slot.templateId) : undefined;
-          const isSwapSource = selectedSwapDay === dayIndex;
-          const isEditing = editingDayIdx === dayIndex;
-          const isSwapTarget = selectedSwapDay !== null && !isSwapSource;
+          const isEditing = editingDayIdx === dayIndex && draggingIdx === null;
           const isDraggingSource = draggingIdx === dayIndex;
-          const isDropTarget =
-            draggingIdx !== null && dragOverIdx === dayIndex && draggingIdx !== dayIndex;
+
+          let shiftY = 0;
+          if (draggingIdx !== null && targetInsertIdx !== null && !isDraggingSource) {
+            if (
+              targetInsertIdx > draggingIdx &&
+              dayIndex > draggingIdx &&
+              dayIndex <= targetInsertIdx
+            ) {
+              shiftY = -rowPitch;
+            } else if (
+              targetInsertIdx < draggingIdx &&
+              dayIndex >= targetInsertIdx &&
+              dayIndex < draggingIdx
+            ) {
+              shiftY = rowPitch;
+            }
+          }
 
           const title = slot.unavailable
             ? 'Indisponible'
@@ -411,7 +487,7 @@ export function CyclePlanner({
               : slot.kind === 'rest'
                 ? 'Récupération tendineuse'
                 : tpl
-                  ? `${tpl.blocks.length} exos · ~${tpl.durationMin} min`
+                  ? `${tpl.blocks.filter((b) => b.section !== 'warmup').length} exos · ~${tpl.durationMin} min`
                   : 'Choisis une séance ci-dessous';
 
           const badgeColor = slot.unavailable
@@ -423,43 +499,54 @@ export function CyclePlanner({
                 : 'var(--accent)';
 
           return (
-            <div key={slot.id} data-cycle-day-index={dayIndex}>
+            <div
+              key={slot.id}
+              ref={(el) => {
+                rowRefs.current[dayIndex] = el;
+              }}
+              data-cycle-day-index={dayIndex}
+              style={{
+                position: isDraggingSource ? 'relative' : 'static',
+                zIndex: isDraggingSource ? 30 : 1,
+                transform: isDraggingSource
+                  ? `translate3d(0, ${dragOffsetY}px, 0) scale(1.025)`
+                  : `translate3d(0, ${shiftY}px, 0)`,
+                transition: isDraggingSource
+                  ? 'box-shadow 150ms ease, border-color 150ms ease'
+                  : draggingIdx !== null
+                    ? 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
+                    : undefined,
+                willChange: draggingIdx !== null ? 'transform' : undefined,
+              }}
+            >
               <div
-                className="flex min-h-[62px] w-full items-center rounded-2xl border transition-all duration-150"
+                className="flex min-h-[62px] w-full items-center rounded-2xl border"
                 style={{
-                  opacity: isDraggingSource ? 0.55 : 1,
-                  transform: isDropTarget ? 'scale(1.015)' : isDraggingSource ? 'scale(0.985)' : 'none',
-                  backgroundColor: isDropTarget
-                    ? 'var(--accent-soft)'
-                    : isSwapSource
-                      ? 'var(--accent-soft)'
-                      : isEditing
-                        ? 'var(--surface-elevated)'
-                        : 'var(--surface-muted)',
-                  borderColor: isDropTarget
+                  backgroundColor: isDraggingSource
+                    ? 'var(--surface-elevated)'
+                    : isEditing
+                      ? 'var(--surface-elevated)'
+                      : 'var(--surface-muted)',
+                  borderColor: isDraggingSource
                     ? 'var(--accent)'
-                    : isSwapSource
+                    : isToday
                       ? 'var(--accent)'
-                      : isSwapTarget
-                        ? 'var(--skill)'
-                        : isToday
-                          ? 'var(--accent)'
-                          : isEditing
-                            ? 'var(--border-strong)'
-                            : 'var(--border)',
-                  borderStyle: isDropTarget ? 'dashed' : 'solid',
+                      : isEditing
+                        ? 'var(--border-strong)'
+                        : 'var(--border)',
+                  boxShadow: isDraggingSource ? '0 14px 32px rgba(0, 0, 0, 0.35)' : 'none',
                 }}
               >
                 <button
                   id={`cycle-day-drag-${dayIndex}`}
                   type="button"
-                  aria-label={`Glisser ${dayLabel.badge} pour réorganiser`}
+                  aria-label={`Glisser ${dayLabel.badge} entre deux jours`}
                   onPointerDown={(e) => handleHandlePointerDown(e, dayIndex)}
                   onPointerMove={handleHandlePointerMove}
                   onPointerUp={(e) => void handleHandlePointerUp(e)}
                   onPointerCancel={handleHandlePointerCancel}
                   className="flex h-[58px] w-12 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
-                  style={{ color: 'var(--muted)' }}
+                  style={{ color: isDraggingSource ? 'var(--accent)' : 'var(--muted)' }}
                 >
                   <GripVertical size={18} />
                 </button>
@@ -468,7 +555,7 @@ export function CyclePlanner({
                   id={`cycle-day-btn-${dayIndex}`}
                   type="button"
                   disabled={busy}
-                  onClick={() => void handleTapDay(dayIndex)}
+                  onClick={() => setEditingDayIdx((prev) => (prev === dayIndex ? null : dayIndex))}
                   className="flex min-h-[58px] min-w-0 flex-1 items-center gap-3 py-2.5 pr-3 text-left"
                 >
                   <div
@@ -492,25 +579,13 @@ export function CyclePlanner({
                       {isToday ? <Badge tone="accent">Aujourd’hui</Badge> : null}
                     </div>
                     <p className="mt-0.5 truncate text-[11px]" style={{ color: 'var(--muted)' }}>
-                      {isDropTarget
-                        ? `Relâche pour échanger avec J${draggingIdx + 1}`
-                        : isSwapTarget
-                          ? 'Touche ici pour échanger les deux jours'
-                          : metaText}
+                      {metaText}
                     </p>
                   </div>
-
-                  {isSwapTarget || isDropTarget ? (
-                    <ArrowLeftRight
-                      size={17}
-                      style={{ color: isDropTarget ? 'var(--accent)' : 'var(--skill)' }}
-                      className="shrink-0"
-                    />
-                  ) : null}
                 </button>
               </div>
 
-              {isEditing && selectedSwapDay === null ? (
+              {isEditing ? (
                 <div
                   className="mt-2 space-y-3 rounded-2xl border p-3"
                   style={{
@@ -518,20 +593,40 @@ export function CyclePlanner({
                     borderColor: 'var(--border)',
                   }}
                 >
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-3 gap-1.5">
                     <Button
-                      id={`cycle-day-swap-${dayIndex}`}
-                      variant="skill"
-                      disabled={busy}
+                      id={`cycle-day-up-${dayIndex}`}
+                      variant="secondary"
+                      disabled={busy || dayIndex === 0}
                       className="px-2 text-xs"
-                      onClick={() => setSelectedSwapDay(dayIndex)}
+                      onClick={() =>
+                        void runBusy(async () => {
+                          await onMoveDay(dayIndex, dayIndex - 1);
+                          setEditingDayIdx(Math.max(0, dayIndex - 1));
+                        })
+                      }
                     >
-                      <ArrowLeftRight size={14} />
-                      Échanger
+                      <ArrowUp size={14} />
+                      Monter
+                    </Button>
+                    <Button
+                      id={`cycle-day-down-${dayIndex}`}
+                      variant="secondary"
+                      disabled={busy || dayIndex === cycle.slots.length - 1}
+                      className="px-2 text-xs"
+                      onClick={() =>
+                        void runBusy(async () => {
+                          await onMoveDay(dayIndex, dayIndex + 1);
+                          setEditingDayIdx(Math.min(cycle.slots.length - 1, dayIndex + 1));
+                        })
+                      }
+                    >
+                      <ArrowDown size={14} />
+                      Descendre
                     </Button>
                     <Button
                       id={`cycle-day-anchor-${dayIndex}`}
-                      variant={isToday ? 'primary' : 'secondary'}
+                      variant={isToday ? 'primary' : 'skill'}
                       disabled={busy || isToday}
                       className="px-2 text-xs"
                       onClick={() =>
@@ -542,7 +637,7 @@ export function CyclePlanner({
                       }
                     >
                       <CalendarDays size={14} />
-                      {isToday ? 'Jour actuel' : 'C’est aujourd’hui'}
+                      {isToday ? 'Actuel' : 'Aujourd’hui'}
                     </Button>
                   </div>
 
@@ -642,7 +737,7 @@ export function CyclePlanner({
                                 opacity: isAssigned ? 0.85 : 1,
                               }}
                             >
-                              {item.blocks.length} exos · ~{item.durationMin}m
+                              {item.blocks.filter((b) => b.section !== 'warmup').length} exos · ~{item.durationMin}m
                             </span>
                           </button>
                         );
@@ -687,17 +782,6 @@ export function CyclePlanner({
           );
         })}
       </div>
-
-      {selectedSwapDay !== null ? (
-        <Button
-          id="cycle-swap-cancel-btn"
-          variant="ghost"
-          fullWidth
-          onClick={() => setSelectedSwapDay(null)}
-        >
-          Annuler l’échange
-        </Button>
-      ) : null}
     </Card>
   );
 }

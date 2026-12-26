@@ -12,11 +12,13 @@ import {
   CoachChatRequestSchema,
   CompareFormRequestSchema,
   CycleReviewRequestSchema,
+  ParseWorkoutLogRequestSchema,
   SaveAiKeyRequestSchema,
   analyzeExerciseVideo,
   compareExerciseForm,
   detectKeyMode,
   generateCycleReview,
+  parseWorkoutLogWithAi,
   runCoachChat,
   type KeyMode,
 } from './ai-coach.js';
@@ -406,6 +408,41 @@ app.post('/api/ai/compare-form', async (req: Request, res: Response) => {
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
     console.error('Form comparison error:', msg);
+    const formatted = formatUpstreamError(error);
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+app.post('/api/ai/parse-workout-log', async (req: Request, res: Response) => {
+  const decoded = await requireAuth(req, res);
+  if (!decoded) {
+    return;
+  }
+  const resolved = await resolveUserApiKey(decoded.uid);
+  if (!resolved) {
+    res.status(400).json({
+      error:
+        'Aucune clé IA configurée. Ajoute ta clé dans l’onglet Coach pour dicter et analyser ta séance.',
+      code: 'MISSING_API_KEY',
+    });
+    return;
+  }
+
+  const parsed = ParseWorkoutLogRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Résumé de séance invalide (minimum 5 caractères).',
+      details: parsed.error.issues.slice(0, 3),
+    });
+    return;
+  }
+
+  try {
+    const result = await parseWorkoutLogWithAi(resolved.apiKey, parsed.data);
+    res.json(result);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error('Parse workout log error:', msg);
     const formatted = formatUpstreamError(error);
     res.status(formatted.status).json({ error: formatted.message });
   }

@@ -143,6 +143,10 @@ function AppShell() {
                 setProgressSubTab('stats');
                 setActiveTab('progress');
               }}
+              onNavigateCoach={() => {
+                setCoachSubTab('settings');
+                setActiveTab('coach');
+              }}
             />
           ) : null}
 

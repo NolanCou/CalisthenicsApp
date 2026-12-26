@@ -12,6 +12,7 @@ import {
   appendAbsFinisherToSession,
   applyExpressModeToSession,
   applyFeedbackModifier,
+  buildCompletedSessionFromAiLog,
   calculatePlateLoadout,
   calculateRelativeStrengthPercent,
   computeAdaptiveVideoFramePlan,
@@ -41,7 +42,9 @@ import {
   getPersonalRecordHistory,
   getProgrammingPhase,
   getSessionTitle,
+  getWarmupZonesForSession,
   isExerciseCompatibleWithEquipment,
+  moveCycleSlot,
   optimizeTrainingCycle,
   removeCycleSlot,
   replanWeekAfterDayOverride,
@@ -2070,5 +2073,118 @@ describe('flexible N-day training cycle & auto/manual adaptation', () => {
     expect(autoWorking[0].targetLoadKg).toBeLessThan(42.5);
   });
 });
+
+describe('insertion cycle reordering, warmup zones, AI log builder & Planche Lean', () => {
+  it('moves cycle slots cleanly with insertion shifting (moveCycleSlot)', () => {
+    const base = createDefaultTrainingCycle(NOW_ISO, '2026-12-21');
+    const origKinds = base.slots.map((s) => s.templateId ?? s.kind);
+
+    const movedDown = moveCycleSlot(base, 0, 3, NOW_ISO);
+    expect(movedDown.slots).toHaveLength(7);
+    expect(movedDown.slots[3].templateId).toBe('tpl-push-1');
+    expect(movedDown.slots[0].kind).toBe(base.slots[1].kind);
+    expect(movedDown.slots[1].kind).toBe(base.slots[2].kind);
+    expect(movedDown.slots[2].templateId).toBe(base.slots[3].templateId);
+
+    const movedUp = moveCycleSlot(base, 5, 1, NOW_ISO);
+    expect(movedUp.slots).toHaveLength(7);
+    expect(movedUp.slots[1].kind).toBe('climbing');
+    expect(movedUp.slots[2].kind).toBe(base.slots[1].kind);
+
+    expect(moveCycleSlot(base, 2, 2, NOW_ISO)).toBe(base);
+    expect(moveCycleSlot(base, -1, 2, NOW_ISO)).toBe(base);
+    expect(moveCycleSlot(base, 0, 99, NOW_ISO)).toBe(base);
+    expect(base.slots.map((s) => s.templateId ?? s.kind)).toEqual(origKinds);
+  });
+
+  it('extracts deduplicated warmup zones from blocks and falls back to session defaults', () => {
+    const catalogMap = new Map(EXERCISE_CATALOG.map((e) => [e.id, e]));
+    const templates = createDefaultWorkoutTemplates(NOW_ISO);
+    const pullTpl = templates.find((t) => t.id === 'tpl-pull-force')!;
+    const session = generateWorkoutSession({
+      id: 'warmup-zone-test',
+      ownerId: 'preview-athlete',
+      scheduledDate: '2026-12-26',
+      sessionType: 'pull_force_mu',
+      profile: createDefaultAthleteProfile(),
+      equipmentProfile: getPreset('street_gym'),
+      catalog: EXERCISE_CATALOG,
+      preferences: [],
+      pastSessions: [],
+      recentCheckins: [],
+      recentClimbingLogs: [],
+      template: pullTpl,
+    });
+
+    const info = getWarmupZonesForSession(session.exercises, catalogMap, 'pull_force_mu');
+    expect(info.warmupBlocks.length).toBeGreaterThanOrEqual(2);
+    expect(info.zones).toContain('Poignets');
+    expect(info.zones).toContain('Épaules & scapulas');
+    expect(new Set(info.zones).size).toBe(info.zones.length);
+
+    const fallback = getWarmupZonesForSession([], catalogMap, 'push_1_planche_hspu');
+    expect(fallback.warmupBlocks).toEqual([]);
+    expect(fallback.zones.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('builds a valid completed WorkoutSession from parsed AI dictated log and filters unknown IDs', () => {
+    const built = buildCompletedSessionFromAiLog(
+      {
+        kind: 'workout',
+        inferredSessionType: 'pull_force_mu',
+        inferredTitle: 'Pull & MU (dicté)',
+        differsFromLaunched: true,
+        detectionNote: 'Séance Pull détectée au lieu de Push.',
+        durationMin: 72,
+        postFeedback: 'calibrated',
+        summaryNotes: 'Bon jus sur les tractions.',
+        exercises: [
+          {
+            exerciseId: 'unknown-fake-id',
+            exerciseName: 'Inconnu',
+            sets: [{ repsOrSec: 5, isClean: true }],
+          },
+          {
+            exerciseId: 'weighted-pullup',
+            exerciseName: 'Tractions lestées',
+            sets: [
+              { loadKg: 32.5, repsOrSec: 4, isClean: true, rpe: 8 },
+              { loadKg: 32.5, repsOrSec: 4, isClean: false, rpe: 9.5 },
+            ],
+          },
+        ],
+      },
+      {
+        ownerId: 'preview-athlete',
+        scheduledDate: '2026-12-26',
+        equipmentProfileId: 'eq-street',
+        blockSnapshot: 'planche_hspu',
+        catalog: EXERCISE_CATALOG,
+        nowIso: NOW_ISO,
+      },
+    );
+
+    expect(WorkoutSessionSchema.parse(built)).toBeTruthy();
+    expect(built.completedAt).toBe(NOW_ISO);
+    expect(built.durationMin).toBe(72);
+    expect(built.sessionType).toBe('pull_force_mu');
+    expect(built.exercises).toHaveLength(1);
+    expect(built.exercises[0].exerciseId).toBe('weighted-pullup');
+    expect(built.exercises[0].sets).toHaveLength(2);
+    expect(built.exercises[0].sets[0].actualLoadKg).toBe(32.5);
+    expect(built.exercises[0].sets[1].isClean).toBe(false);
+    expect(built.exercises[0].sets[1].rpe).toBe(9.5);
+  });
+
+  it('exposes wall-toe-planche-lean cleanly as Planche Lean without free_wall requirement', () => {
+    const ex = getExerciseById('wall-toe-planche-lean');
+    expect(ex).toBeDefined();
+    expect(ex!.shortName).toBe('Planche Lean');
+    expect(ex!.name).toBe('Planche Lean');
+    expect(ex!.requiredEquipment).not.toContain('free_wall');
+  });
+});
+
+
 
 

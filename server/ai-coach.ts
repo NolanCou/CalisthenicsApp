@@ -9,6 +9,7 @@ import {
   ClimbingLogSchema,
   EquipmentProfileSchema,
   GoalSchema,
+  ParsedWorkoutLogResultSchema,
   PersonalRecordSchema,
   TendonCheckinSchema,
   TrainingCycleSchema,
@@ -18,6 +19,7 @@ import {
   type AiCycleReview,
   type AiFormComparisonResult,
   type AiVideoAnalysisResult,
+  type ParsedWorkoutLogResult,
 } from '../src/domain/schemas.js';
 
 export type KeyMode = 'ai_studio' | 'vertex_express';
@@ -479,7 +481,7 @@ export function normalizeVideoAnalysisCandidate(raw: unknown, fallbackExerciseId
 async function callStructuredGemini<T>(
   apiKey: string,
   payload: GeminiCallPayload,
-  schema: z.ZodType<T>,
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
   normalizer?: (raw: unknown) => unknown,
 ): Promise<T> {
   const firstCall = await callGeminiWithFallback(apiKey, payload);
@@ -939,4 +941,265 @@ Renvoie EXCLUSIVEMENT du JSON valide correspondant à ce format EXACT :
     AiFormComparisonResultSchema,
   );
 }
+
+export const ParseWorkoutLogRequestSchema = z.object({
+  transcript: z.string().trim().min(5).max(4000),
+  durationMinHint: z.number().int().min(1).max(240).optional(),
+  launchedTemplateId: z.string().max(120).optional(),
+  launchedSessionTitle: z.string().max(140).optional(),
+  templates: z
+    .array(
+      z.object({
+        id: z.string().max(120),
+        name: z.string().max(100),
+        shortName: z.string().max(40),
+        baseSessionType: z.string().max(40),
+        exerciseIds: z.array(z.string().max(120)).max(20),
+      }),
+    )
+    .max(30)
+    .optional(),
+});
+export type ParseWorkoutLogRequest = z.infer<typeof ParseWorkoutLogRequestSchema>;
+
+const VALID_EXERCISE_ID_SET = new Set<string>(VALID_EXERCISE_IDS);
+
+function coerceInt(val: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function coerceFloat(val: unknown, min: number, max: number): number | undefined {
+  if (val === undefined || val === null || val === '') return undefined;
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.min(max, Math.max(min, Math.round(n * 10) / 10));
+}
+
+function normalizeParsedWorkoutLogCandidate(
+  raw: unknown,
+  durationMinHint?: number,
+): unknown {
+  if (typeof raw !== 'object' || raw === null) return raw;
+  const obj = raw as Record<string, unknown>;
+
+  const kind = obj.kind === 'climbing' ? 'climbing' : 'workout';
+  const validSessionTypes = new Set([
+    'pull_force_mu',
+    'push_1_planche_hspu',
+    'push_2_planche_dips',
+    'bonus_6',
+    'climbing',
+    'rest',
+  ]);
+  const inferredSessionType =
+    typeof obj.inferredSessionType === 'string' && validSessionTypes.has(obj.inferredSessionType)
+      ? obj.inferredSessionType
+      : kind === 'climbing'
+        ? 'climbing'
+        : 'bonus_6';
+
+  const validFeedback = new Set(['too_easy', 'calibrated', 'too_hard']);
+  const postFeedback =
+    typeof obj.postFeedback === 'string' && validFeedback.has(obj.postFeedback)
+      ? obj.postFeedback
+      : 'calibrated';
+
+  const rawExercises = Array.isArray(obj.exercises) ? obj.exercises : [];
+  const exercises = rawExercises
+    .map((entry) => {
+      if (typeof entry !== 'object' || entry === null) return null;
+      const exObj = entry as Record<string, unknown>;
+      const exId = typeof exObj.exerciseId === 'string' ? exObj.exerciseId.trim() : '';
+      if (!VALID_EXERCISE_ID_SET.has(exId)) return null;
+      const exName =
+        typeof exObj.exerciseName === 'string' && exObj.exerciseName.trim()
+          ? exObj.exerciseName.trim().slice(0, 120)
+          : exId;
+      const rawSets = Array.isArray(exObj.sets) ? exObj.sets : [];
+      const sets = rawSets
+        .map((s) => {
+          if (typeof s !== 'object' || s === null) return null;
+          const setObj = s as Record<string, unknown>;
+          const loadKg = coerceFloat(setObj.loadKg, 0, 200);
+          const rpe = coerceFloat(setObj.rpe, 1, 10);
+          const notes =
+            typeof setObj.notes === 'string' && setObj.notes.trim()
+              ? setObj.notes.trim().slice(0, 180)
+              : undefined;
+          return {
+            ...(loadKg !== undefined ? { loadKg } : {}),
+            repsOrSec: coerceInt(setObj.repsOrSec, 1, 1, 300),
+            isClean: typeof setObj.isClean === 'boolean' ? setObj.isClean : true,
+            ...(rpe !== undefined ? { rpe } : {}),
+            ...(notes ? { notes } : {}),
+          };
+        })
+        .filter((s): s is NonNullable<typeof s> => s !== null)
+        .slice(0, 12);
+
+      if (sets.length === 0) return null;
+      return {
+        exerciseId: exId,
+        exerciseName: exName,
+        sets,
+      };
+    })
+    .filter((ex): ex is NonNullable<typeof ex> => ex !== null)
+    .slice(0, 16);
+
+  let climbingLog: Record<string, unknown> | undefined;
+  if (kind === 'climbing' && typeof obj.climbingLog === 'object' && obj.climbingLog !== null) {
+    const cl = obj.climbingLog as Record<string, unknown>;
+    const validStyles = new Set(['overhang_physical', 'mixed', 'slab_technical']);
+    const validLights = new Set(['green', 'yellow', 'red']);
+    climbingLog = {
+      durationMin: coerceInt(cl.durationMin ?? obj.durationMin ?? durationMinHint, 90, 15, 300),
+      intensityRpe: coerceFloat(cl.intensityRpe, 1, 10) ?? 7,
+      dominantStyle:
+        typeof cl.dominantStyle === 'string' && validStyles.has(cl.dominantStyle)
+          ? cl.dominantStyle
+          : 'mixed',
+      fingersState:
+        typeof cl.fingersState === 'string' && validLights.has(cl.fingersState)
+          ? cl.fingersState
+          : 'green',
+      elbowsState:
+        typeof cl.elbowsState === 'string' && validLights.has(cl.elbowsState)
+          ? cl.elbowsState
+          : 'green',
+      ...(typeof cl.notes === 'string' && cl.notes.trim()
+        ? { notes: cl.notes.trim().slice(0, 400) }
+        : {}),
+    };
+  }
+
+  return {
+    kind,
+    ...(typeof obj.inferredTemplateId === 'string' && obj.inferredTemplateId.trim()
+      ? { inferredTemplateId: obj.inferredTemplateId.trim().slice(0, 120) }
+      : {}),
+    inferredSessionType,
+    inferredTitle:
+      typeof obj.inferredTitle === 'string' && obj.inferredTitle.trim()
+        ? obj.inferredTitle.trim().slice(0, 120)
+        : kind === 'climbing'
+          ? 'Escalade (bloc)'
+          : 'Séance libre',
+    differsFromLaunched: Boolean(obj.differsFromLaunched),
+    detectionNote:
+      typeof obj.detectionNote === 'string' && obj.detectionNote.trim()
+        ? obj.detectionNote.trim().slice(0, 320)
+        : 'Séance déduite depuis ton résumé.',
+    durationMin: coerceInt(obj.durationMin ?? durationMinHint, 60, 5, 240),
+    postFeedback,
+    ...(typeof obj.summaryNotes === 'string' && obj.summaryNotes.trim()
+      ? { summaryNotes: obj.summaryNotes.trim().slice(0, 1000) }
+      : {}),
+    exercises,
+    ...(climbingLog ? { climbingLog } : {}),
+  };
+}
+
+export async function parseWorkoutLogWithAi(
+  apiKey: string,
+  input: ParseWorkoutLogRequest,
+): Promise<ParsedWorkoutLogResult> {
+  const templatesList = (input.templates ?? [])
+    .map(
+      (t) =>
+        `- ${t.id} : "${t.name}" (${t.baseSessionType}) [exos: ${t.exerciseIds.join(', ')}]`,
+    )
+    .join('\n');
+
+  const prompt = `Transforme ce compte-rendu d'entraînement dicté ou écrit en journal structuré complet.
+
+Séance initialement lancée (peut être DIFFÉRENTE de ce que l'athlète a vraiment fait !) :
+- ID template lancé : ${input.launchedTemplateId || 'aucun'}
+- Titre lancé : ${input.launchedSessionTitle || 'aucun'}
+- Durée indicative chrono : ${input.durationMinHint ? `${input.durationMinHint} min` : 'non renseignée'}
+
+Séances types connues :
+${templatesList || 'Non fournies'}
+
+Compte-rendu de l'athlète :
+"""
+${input.transcript}
+"""
+
+IDs d'exercices valides (utilise UNIQUEMENT ces IDs, ne jamais en inventer) :
+${VALID_EXERCISE_IDS.join(', ')}
+
+Repères de correspondance français → ID exact :
+- tractions lestées -> weighted-pullup
+- dips lestés -> weighted-dip
+- muscle up (strict / clean) -> strict-muscle-up
+- tractions 1 bras élastique -> band-one-arm-pullup
+- traction archée / archer pullup -> archer-pullup
+- high pull / tirage haut explosif -> mu-explosive-high-pull
+- traction poids de corps / volume -> bw-pullup-volume
+- suspension / dead hang -> active-dead-hang
+- adv tuck / advanced tuck planche -> adv-tuck-planche
+- tuck planche hold -> tuck-planche-hold
+- tuck planche push up / PU -> tuck-planche-pushup
+- planche lean (avec ou sans mur) -> wall-toe-planche-lean
+- pike push up -> elevated-pike-pushup
+- chest to wall hspu / hspu mur -> chest-to-wall-hspu
+- handstand dos au mur -> hs-back-to-wall
+- handstand ventre au mur -> hs-chest-to-wall-line
+- handstand libre -> freestanding-handstand
+- tuck handstand -> hs-tuck-hold
+- front lever tuck -> fl-tuck-hold-bonus
+- l-sit sol -> abs-lsit-floor | l-sit barre/parallèles -> abs-bar-lsit | dragon flag -> abs-dragon-flag
+- circuit abdos 30/10 -> abs-lsit-floor, abs-leg-raises, abs-side-plank-left, abs-side-plank-right, abs-front-plank, abs-russian-twists, abs-boat-hold
+
+Règles strictes :
+1. Déduis la séance RÉELLEMENT effectuée (même si différente de celle lancée). Si c'est une séance d'escalade / bloc sans musculation principale, renvoie kind: "climbing" et remplis climbingLog.
+2. Développe chaque notation compacte en vraies séries : ex. "4×5 à 35 kg" → 4 objets dans sets avec loadKg: 35, repsOrSec: 5. Pour un hold "3×10s" → 3 objets avec repsOrSec: 10.
+3. Si l'athlète signale kipping, échec, amplitude courte ou "no rep", mets isClean: false sur les séries concernées.
+4. Mets differsFromLaunched: true si la séance déduite ne correspond pas à celle initialement lancée, et explique pourquoi dans detectionNote.
+5. Réponds EXCLUSIVEMENT en JSON valide respectant exactement :
+{
+  "kind": "workout" | "climbing",
+  "inferredTemplateId": "string optionnel",
+  "inferredSessionType": "pull_force_mu" | "push_1_planche_hspu" | "push_2_planche_dips" | "bonus_6" | "climbing" | "rest",
+  "inferredTitle": "titre court clair <=120 car.",
+  "differsFromLaunched": true/false,
+  "detectionNote": "explication <=320 car.",
+  "durationMin": 5..240,
+  "postFeedback": "too_easy" | "calibrated" | "too_hard",
+  "summaryNotes": "résumé des sensations <=1000 car.",
+  "exercises": [
+    {
+      "exerciseId": "id valide",
+      "exerciseName": "nom français clair",
+      "sets": [
+        { "loadKg": 0..200, "repsOrSec": 1..300, "isClean": true/false, "rpe": 1..10, "notes": "optionnel" }
+      ]
+    }
+  ],
+  "climbingLog": {
+    "durationMin": 15..300,
+    "intensityRpe": 1..10,
+    "dominantStyle": "overhang_physical" | "mixed" | "slab_technical",
+    "fingersState": "green" | "yellow" | "red",
+    "elbowsState": "green" | "yellow" | "red",
+    "notes": "optionnel"
+  }
+}`;
+
+  return callStructuredGemini(
+    apiKey,
+    {
+      systemInstruction: BASE_COACH_SYSTEM_PROMPT,
+      parts: [{ text: prompt }],
+      temperature: 0.1,
+      models: GEMINI_MODEL_CANDIDATES,
+    },
+    ParsedWorkoutLogResultSchema,
+    (raw) => normalizeParsedWorkoutLogCandidate(raw, input.durationMinHint),
+  );
+}
+
 

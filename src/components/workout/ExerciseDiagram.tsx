@@ -1182,12 +1182,12 @@ function buildPatternDiagram(exercise: Exercise): DiagramMeta {
     const isBand = id.includes('band');
     return {
       title: 'Planche isométrique bras tendus',
-      alignmentCue: isLean ? 'Orteils au mur · épaules avancées devant les poignets' : 'Bras verrouillés 180° · protraction scapulaire haute',
+      alignmentCue: isLean ? 'Pieds au sol · épaules avancées devant les poignets' : 'Bras verrouillés 180° · protraction scapulaire haute',
       cleanCue: isAdv ? 'Dos plat horizontal, genoux reculés sous les hanches' : 'Hanches à hauteur d’épaules, zéro flexion coude',
       svg: (
         <>
           <Floor y={142} />
-          {isLean ? <Wall x={302} y1={28} y2={142} /> : <Parallettes x={118} y={142} width={44} height={16} />}
+          {!isLean ? <Parallettes x={118} y={142} width={44} height={16} /> : null}
           {isBand ? (
             <path d="M212 80 L212 22" fill="none" stroke="var(--accent)" strokeWidth={2.6} strokeDasharray="5 3" />
           ) : null}
@@ -1196,7 +1196,7 @@ function buildPatternDiagram(exercise: Exercise): DiagramMeta {
           {/* Horizontal torso */}
           <Limb x1={112} y1={80} x2={216} y2={80} thick />
           {isLean ? (
-            <Limb x1={216} y1={80} x2={300} y2={92} />
+            <Limb x1={216} y1={80} x2={290} y2={140} />
           ) : isAdv ? (
             <>
               <Limb x1={216} y1={80} x2={236} y2={108} />

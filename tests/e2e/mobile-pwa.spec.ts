@@ -47,9 +47,13 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await expect(expressBtn).toHaveAttribute('aria-pressed', 'true');
     await expressBtn.click();
 
-    // Launch guided active mode
+    // Verify grouped warmup zone card is visible in lobby preview
+    await expect(page.locator('#preview-warmup-zone-card')).toBeVisible();
+
+    // Launch guided active mode (starts directly on main exercise with grouped warmup banner)
     await page.locator('#workout-start-btn').click();
     await expect(page.locator('#workout-active-hud')).toBeVisible();
+    await expect(page.locator('#active-warmup-zone-card')).toBeVisible();
     await expect(page.locator('#workout-exercise-stepper')).toBeVisible();
     await expect(page.locator('#workout-active-exercise-card')).toBeVisible();
 
@@ -84,9 +88,11 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await expect(page.locator('#add-exercise-sheet')).toBeVisible();
     await page.locator('#add-exercise-sheet button[aria-label="Fermer"]').click();
 
-    // Open Summary view & check difficulty feedback (redundant per-exercise ratings removed)
+    // Open Summary view & check duration input + AI dictate button + difficulty feedback (no redundant per-exercise ratings)
     await page.locator('#workout-finish-trigger-btn').click();
     await expect(page.locator('#workout-summary-view')).toBeVisible();
+    await expect(page.locator('#summary-ai-dictate-btn')).toBeVisible();
+    await expect(page.locator('#session-duration-input')).toBeVisible();
     await expect(page.locator('#session-feedback-calibrated')).toBeVisible();
     await expect(page.locator('#summary-exercise-ratings')).toHaveCount(0);
     await expect(page.locator('#session-complete-btn')).toBeVisible();
@@ -123,6 +129,17 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     await page.locator('#setup-subtab-templates').click();
     await expect(page.locator('#workout-manager-panel')).toBeVisible();
     await expect(page.locator('#manager-ask-ai-btn')).toBeVisible();
+
+    // Regression test: mobile-friendly NumericInput allows clearing & typing duration cleanly without premature clamp
+    await page.locator('#manager-new-template-btn').click();
+    const durationInput = page.locator('#manager-edit-duration-input');
+    await expect(durationInput).toBeVisible();
+    await durationInput.fill('');
+    await durationInput.fill('55');
+    await durationInput.blur();
+    await expect(durationInput).toHaveValue('55');
+    await page.locator('#template-editor-sheet button[aria-label="Fermer"]').click();
+
     await page.locator('#manager-tab-pool').click();
     await expect(page.locator('#manager-pool-search')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
@@ -133,8 +150,12 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     expect(await page.locator('body').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
 
-    // Free session picker: switch to Toutes scope so Abs 30/10 circuit card is selectable
+    // Free session picker + AI dictation modal in Lobby
     await page.locator('#nav-tab-workout').click();
+    await page.locator('#workout-ai-dictate-lobby-btn').click();
+    await expect(page.locator('#ai-workout-log-sheet')).toBeVisible();
+    await page.locator('#ai-workout-log-sheet button[aria-label="Fermer"]').click();
+
     await page.locator('#workout-picker-scope-all').click();
     await page.locator('#workout-template-choice-tpl-abs-circuit').click();
     await expect(page.locator('#preview-circuit-circuit-abs-30-10')).toBeVisible();
@@ -176,6 +197,7 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     expect((await request.post('/api/ai/coach-chat', { data: { message: 'test' } })).status()).toBe(401);
     expect((await request.post('/api/ai/analyze-video', { data: { exerciseId: 'weighted-dip' } })).status()).toBe(401);
     expect((await request.post('/api/ai/compare-form', { data: { exerciseId: 'weighted-dip' } })).status()).toBe(401);
+    expect((await request.post('/api/ai/parse-workout-log', { data: { transcript: '4x5 tractions 30 kg' } })).status()).toBe(401);
     expect((await request.post('/api/account/apply-migrations')).status()).toBe(401);
     expect((await request.get('/api/account/training-config')).status()).toBe(401);
     expect((await request.put('/api/account/training-config', { data: {} })).status()).toBe(401);
