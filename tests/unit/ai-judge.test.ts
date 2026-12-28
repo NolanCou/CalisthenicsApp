@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   GEMINI_VISION_MODEL_CANDIDATES,
+  TranscribeAudioRequestSchema,
   buildExerciseJudgingRubric,
   enforceStrictVideoVerdict,
+  normalizeParsedWorkoutLogCandidate,
   normalizeVideoAnalysisCandidate,
+  resolveExerciseCandidate,
 } from '../../server/ai-coach.js';
 import {
   AiVideoAnalysisResultSchema,
+  ParsedWorkoutLogResultSchema,
   type AiVideoAnalysisResult,
 } from '../../src/domain/schemas.js';
 
@@ -165,5 +169,94 @@ describe('enforceStrictVideoVerdict', () => {
     expect(flRubric).toMatch(/FRONT LEVER/i);
     expect(flRubric).toMatch(/180°/);
     expect(flRubric).toMatch(/horizontale/i);
+  });
+
+  it('resolves aliases and French names cleanly via resolveExerciseCandidate', () => {
+    expect(resolveExerciseCandidate('planche-lean')?.id).toBe('wall-toe-planche-lean');
+    expect(resolveExerciseCandidate('weighted-pullups')?.id).toBe('weighted-pullup');
+    expect(resolveExerciseCandidate('weighted-dips')?.id).toBe('weighted-dip');
+    expect(resolveExerciseCandidate('', 'tractions lestées')?.id).toBe('weighted-pullup');
+    expect(resolveExerciseCandidate('', 'dips lestés')?.id).toBe('weighted-dip');
+    expect(resolveExerciseCandidate('dragon-flag')?.id).toBe('abs-dragon-flag');
+    expect(resolveExerciseCandidate('unknown-xyz-999', 'exercice totalement fictif')).toBeNull();
+  });
+
+  it('auto-promotes weighted variants, preserves circuitLabel, and clamps climbing log fields', () => {
+    const workoutNormalized = normalizeParsedWorkoutLogCandidate({
+      kind: 'workout',
+      inferredSessionType: 'pull_force_mu',
+      inferredTitle: 'Pull lesté',
+      detectionNote: 'Détectée.',
+      durationMin: 70,
+      postFeedback: 'calibrated',
+      exercises: [
+        {
+          exerciseId: 'strict-muscle-up',
+          exerciseName: 'MU',
+          sets: [{ loadKg: 5, repsOrSec: 2, isClean: true, rpe: 8.3 }],
+        },
+        {
+          exerciseId: 'bw-pullup-volume',
+          exerciseName: 'Tractions',
+          circuitLabel: 'Circuit Force',
+          sets: [{ loadKg: 25, repsOrSec: 5, isClean: true, rpe: 3.2 }],
+        },
+      ],
+    });
+    const parsedWorkout = ParsedWorkoutLogResultSchema.parse(workoutNormalized);
+    expect(parsedWorkout.exercises[0].exerciseId).toBe('weighted-muscle-up');
+    expect(parsedWorkout.exercises[1].exerciseId).toBe('weighted-pullup');
+    expect(parsedWorkout.exercises[1].circuitLabel).toBe('Circuit Force');
+    expect(parsedWorkout.exercises[0].sets[0].rpe).toBe(8.5);
+    expect(parsedWorkout.exercises[1].sets[0].rpe).toBe(3);
+
+    const climbNormalized = normalizeParsedWorkoutLogCandidate({
+      kind: 'climbing',
+      inferredSessionType: 'climbing',
+      inferredTitle: 'Bloc court',
+      detectionNote: 'Escalade.',
+      durationMin: 10,
+      climbingLog: {
+        durationMin: 10,
+        intensityRpe: 7.6,
+        dominantStyle: 'overhang_physical',
+        fingersState: 'yellow',
+        elbowsState: 'green',
+        notes: 'X'.repeat(500),
+      },
+    });
+    const parsedClimb = ParsedWorkoutLogResultSchema.parse(climbNormalized);
+    expect(parsedClimb.climbingLog?.durationMin).toBe(15);
+    expect(parsedClimb.climbingLog?.intensityRpe).toBe(8);
+    expect(parsedClimb.climbingLog?.notes?.length).toBe(400);
+    expect(parsedClimb.durationMin).toBe(15);
+  });
+
+  it('validates supported and rejects unsupported MIME types in TranscribeAudioRequestSchema', () => {
+    expect(
+      TranscribeAudioRequestSchema.safeParse({
+        audioBase64: 'A'.repeat(200),
+        mimeType: 'audio/mp4',
+        languageHint: 'fr-FR',
+      }).success,
+    ).toBe(true);
+    expect(
+      TranscribeAudioRequestSchema.safeParse({
+        audioBase64: 'A'.repeat(200),
+        mimeType: 'audio/webm',
+      }).success,
+    ).toBe(true);
+    expect(
+      TranscribeAudioRequestSchema.safeParse({
+        audioBase64: 'A'.repeat(200),
+        mimeType: 'audio/webm;codecs=opus',
+      }).success,
+    ).toBe(false);
+    expect(
+      TranscribeAudioRequestSchema.safeParse({
+        audioBase64: 'short',
+        mimeType: 'audio/mp4',
+      }).success,
+    ).toBe(false);
   });
 });

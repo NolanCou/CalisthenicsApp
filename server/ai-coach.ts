@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { GoogleGenAI, type Part } from '@google/genai';
 import { z } from 'zod';
+import { EXERCISE_CATALOG } from '../src/data/exercises.js';
 import {
   AiCoachResponseSchema,
   AiCycleReviewSchema,
@@ -21,6 +22,7 @@ import {
   type AiCycleReview,
   type AiFormComparisonResult,
   type AiVideoAnalysisResult,
+  type Exercise,
   type ParsedWorkoutLogResult,
 } from '../src/domain/schemas.js';
 
@@ -29,6 +31,7 @@ export type KeyMode = 'ai_studio' | 'vertex_express';
 export const GEMINI_MODEL_CANDIDATES = [
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
   'gemini-3.8-flash',
   'gemini-flash-latest',
 ] as const;
@@ -41,78 +44,11 @@ export const GEMINI_VISION_MODEL_CANDIDATES = [
   'gemini-flash-latest',
 ] as const;
 
-const VALID_EXERCISE_IDS = [
-  'warmup-wrist-prep',
-  'warmup-scap-cars-band',
-  'warmup-scap-cars-floor',
-  'warmup-thoracic-shoulder-opener',
-  'warmup-elbow-bicep-glide',
-  'warmup-straddle-pancake',
-  'hs-floor-elevated-line',
-  'hs-chest-to-wall-line',
-  'hs-back-to-wall',
-  'hs-heel-toe-pulls',
-  'hs-wall-shoulder-taps',
-  'freestanding-handstand',
-  'hs-tuck-hold',
-  'floor-frog-tuck-lean',
-  'wall-toe-planche-lean',
-  'tuck-planche-hold',
-  'adv-tuck-planche',
-  'band-super-adv-tuck-planche',
-  'pike-lean-pushup',
-  'pseudo-planche-pushup',
-  'tuck-planche-pushup',
-  'tuck-planche-press-negative',
-  'band-planche-pushup',
-  'floor-pike-pushup',
-  'elevated-pike-pushup',
-  'partial-rom-floor-hspu',
-  'wall-hspu-eccentric',
-  'chest-to-wall-hspu',
-  'freestanding-hspu-negative',
-  'mu-explosive-high-pull',
-  'mu-straight-bar-transition-dip',
-  'mu-band-strict',
-  'mu-slow-negative',
-  'strict-muscle-up',
-  'weighted-muscle-up',
-  'towel-door-iso-row',
-  'scapular-pullup-arch-hang',
-  'explosive-pullup-bw',
-  'pause-top-pullup',
-  'weighted-chinup',
-  'weighted-pullup',
-  'archer-pullup',
-  'band-one-arm-pullup',
-  'active-dead-hang',
-  'bw-pullup-volume',
-  'diamond-planche-lean-pushup',
-  'archer-deficit-pushup',
-  'straight-bar-dip',
-  'ring-dip-strict',
-  'pause-bottom-dip',
-  'weighted-dip',
-  'fl-tuck-hold-bonus',
-  'fl-scapular-ice-cream-maker',
-  'fl-adv-tuck-raises-bonus',
-  'hollow-body-hold',
-  'seated-straddle-leg-lifts',
-  'hanging-toes-to-bar-lsit',
-  'abs-lsit-floor',
-  'abs-dragon-flag',
-  'abs-bar-lsit',
-  'abs-leg-raises',
-  'abs-side-plank-left',
-  'abs-side-plank-right',
-  'abs-front-plank',
-  'abs-russian-twists',
-  'abs-boat-hold',
-  'prehab-finger-glide-extensors',
-  'prehab-elbow-bicep-wall-iso',
-  'prehab-wrist-eccentric-curl',
-  'prehab-banded-facepull-er',
-] as const;
+const CATALOG_BY_ID = new Map<string, Exercise>(
+  EXERCISE_CATALOG.map((ex) => [ex.id, ex]),
+);
+
+const VALID_EXERCISE_IDS: string[] = EXERCISE_CATALOG.map((ex) => ex.id);
 
 const VALID_ACTION_TYPES_SPEC = `Types d'actions autorisés dans proposedActions (utiliser UNIQUEMENT ceux-ci) :
 - set_block -> payload: { block: "planche_hspu" | "streetlifting" | "balanced" | "peak_test" }
@@ -1070,11 +1006,79 @@ Renvoie EXCLUSIVEMENT du JSON valide correspondant à ce format EXACT :
   );
 }
 
+export const SUPPORTED_AUDIO_MIME_TYPES = [
+  'audio/mp4',
+  'audio/m4a',
+  'audio/webm',
+  'audio/ogg',
+  'audio/wav',
+  'audio/aac',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/flac',
+] as const;
+
+export const TranscribeAudioRequestSchema = z.object({
+  audioBase64: z.string().min(100).max(8_000_000),
+  mimeType: z.enum(SUPPORTED_AUDIO_MIME_TYPES),
+  languageHint: z.string().max(16).optional(),
+});
+export type TranscribeAudioRequest = z.infer<typeof TranscribeAudioRequestSchema>;
+
+export const TranscribeAudioResponseSchema = z.object({
+  transcript: z.string().max(4000),
+});
+export type TranscribeAudioResponse = z.infer<typeof TranscribeAudioResponseSchema>;
+
+export async function transcribeWorkoutAudio(
+  apiKey: string,
+  input: TranscribeAudioRequest,
+): Promise<TranscribeAudioResponse> {
+  const langLabel = input.languageHint?.trim() || 'fr-FR';
+  const prompt = `Transcris fidèlement cette dictée vocale sportive (${langLabel}) en français.
+
+Contexte : Streetlifting, Calisthenics et Escalade (bloc).
+Consignes strictes :
+- Conserve EXACTEMENT les chiffres, répétitions, durées et charges (ex. "4×4 à 32,5 kg", "3×10s", "5-4-4", "1h15", "RPE 8,5", "PDC").
+- Orthographie proprement les termes techniques : Muscle-Up, tractions lestées, dips lestés, Adv Tuck Planche, Tuck Planche, Planche Lean, PPPU, Pike Push-Ups, Chest-to-Wall HSPU, Handstand, Front Lever, L-Sit, Dragon Flag, Dead Hang, suspensions, montée progressive, top set, dévers, dalle, bloc, poulies, no-rep, kipping, clean.
+- N'invente rien et n'ajoute aucun commentaire. Si l'audio est vide ou inaudible, renvoie { "transcript": "" }.
+- Renvoie EXCLUSIVEMENT du JSON valide : { "transcript": "texte transcrit <= 4000 car." }`;
+
+  return callStructuredGemini(
+    apiKey,
+    {
+      systemInstruction: BASE_COACH_SYSTEM_PROMPT,
+      parts: [
+        { text: prompt },
+        {
+          inlineData: {
+            mimeType: input.mimeType,
+            data: input.audioBase64,
+          },
+        },
+      ],
+      temperature: 0.05,
+      models: GEMINI_VISION_MODEL_CANDIDATES,
+      timeoutMs: 18_000,
+      totalTimeoutMs: 42_000,
+      maxOutputTokens: 1024,
+    },
+    TranscribeAudioResponseSchema,
+    (raw) => {
+      if (typeof raw !== 'object' || raw === null) return raw;
+      const obj = raw as Record<string, unknown>;
+      const text = typeof obj.transcript === 'string' ? obj.transcript.trim().slice(0, 4000) : '';
+      return { transcript: text };
+    },
+  );
+}
+
 export const ParseWorkoutLogRequestSchema = z.object({
   transcript: z.string().trim().min(5).max(4000),
   durationMinHint: z.number().int().min(1).max(240).optional(),
   launchedTemplateId: z.string().max(120).optional(),
   launchedSessionTitle: z.string().max(140).optional(),
+  activeExerciseIds: z.array(z.string().max(120)).max(120).optional(),
   templates: z
     .array(
       z.object({
@@ -1090,7 +1094,221 @@ export const ParseWorkoutLogRequestSchema = z.object({
 });
 export type ParseWorkoutLogRequest = z.infer<typeof ParseWorkoutLogRequestSchema>;
 
-const VALID_EXERCISE_ID_SET = new Set<string>(VALID_EXERCISE_IDS);
+const EXERCISE_ALIAS_TO_ID: Record<string, string> = {
+  'weighted-pullups': 'weighted-pullup',
+  'weighted-pull-up': 'weighted-pullup',
+  'pullup-weighted': 'weighted-pullup',
+  'tractions-lestees': 'weighted-pullup',
+  'traction-lestee': 'weighted-pullup',
+  'traction-lest': 'weighted-pullup',
+  'tractions-pdc': 'bw-pullup-volume',
+  'traction-pdc': 'bw-pullup-volume',
+  'pullups-bw': 'bw-pullup-volume',
+  'pullup-bw': 'bw-pullup-volume',
+  'tractions': 'bw-pullup-volume',
+  'traction': 'bw-pullup-volume',
+  'weighted-chinups': 'weighted-chinup',
+  'chin-up': 'weighted-chinup',
+  'chinup': 'weighted-chinup',
+  'tractions-supination': 'weighted-chinup',
+  'archer-pullups': 'archer-pullup',
+  'traction-archee': 'archer-pullup',
+  'tractions-archees': 'archer-pullup',
+  'one-arm-pullup': 'band-one-arm-pullup',
+  'assisted-one-arm-pullup': 'band-one-arm-pullup',
+  'traction-1-bras': 'band-one-arm-pullup',
+  'traction-un-bras': 'band-one-arm-pullup',
+  'oap': 'band-one-arm-pullup',
+  'weighted-dips': 'weighted-dip',
+  'dips-lestes': 'weighted-dip',
+  'dip-leste': 'weighted-dip',
+  'dips': 'weighted-dip',
+  'dip': 'weighted-dip',
+  'ring-dip': 'ring-dip-strict',
+  'ring-dips': 'ring-dip-strict',
+  'muscle-up': 'strict-muscle-up',
+  'muscle-ups': 'strict-muscle-up',
+  'strict-mu': 'strict-muscle-up',
+  'mu': 'strict-muscle-up',
+  'mu-strict': 'strict-muscle-up',
+  'weighted-mu': 'weighted-muscle-up',
+  'muscle-up-leste': 'weighted-muscle-up',
+  'muscle-ups-lestes': 'weighted-muscle-up',
+  'high-pull': 'mu-explosive-high-pull',
+  'high-pulls': 'mu-explosive-high-pull',
+  'tirage-haut': 'mu-explosive-high-pull',
+  'planche-lean': 'wall-toe-planche-lean',
+  'wall-planche-lean': 'wall-toe-planche-lean',
+  'lean-planche': 'wall-toe-planche-lean',
+  'tuck-planche': 'tuck-planche-hold',
+  'adv-tuck': 'adv-tuck-planche',
+  'advanced-tuck': 'adv-tuck-planche',
+  'advanced-tuck-planche': 'adv-tuck-planche',
+  'adv-tuck-planche-hold': 'adv-tuck-planche',
+  'tuck-planche-pu': 'tuck-planche-pushup',
+  'tuck-planche-pushups': 'tuck-planche-pushup',
+  'tuck-pu': 'tuck-planche-pushup',
+  'pppu': 'pseudo-planche-pushup',
+  'pseudo-planche-pushups': 'pseudo-planche-pushup',
+  'pike-pushup': 'elevated-pike-pushup',
+  'pike-pushups': 'elevated-pike-pushup',
+  'pike-pu': 'elevated-pike-pushup',
+  'hspu': 'chest-to-wall-hspu',
+  'wall-hspu': 'chest-to-wall-hspu',
+  'ctw-hspu': 'chest-to-wall-hspu',
+  'handstand': 'freestanding-handstand',
+  'handstand-libre': 'freestanding-handstand',
+  'hs': 'freestanding-handstand',
+  'hs-libre': 'freestanding-handstand',
+  'hs-dos-mur': 'hs-back-to-wall',
+  'hs-ventre-mur': 'hs-chest-to-wall-line',
+  'tuck-hs': 'hs-tuck-hold',
+  'tuck-handstand': 'hs-tuck-hold',
+  'front-lever': 'fl-tuck-hold-bonus',
+  'tuck-front-lever': 'fl-tuck-hold-bonus',
+  'fl': 'fl-tuck-hold-bonus',
+  'fl-tuck': 'fl-tuck-hold-bonus',
+  'dead-hang': 'active-dead-hang',
+  'active-hang': 'active-dead-hang',
+  'suspension': 'active-dead-hang',
+  'suspensions': 'active-dead-hang',
+  'l-sit': 'abs-lsit-floor',
+  'lsit': 'abs-lsit-floor',
+  'l-sit-sol': 'abs-lsit-floor',
+  'l-sit-barre': 'abs-bar-lsit',
+  'lsit-barre': 'abs-bar-lsit',
+  'dragon-flag': 'abs-dragon-flag',
+  'hollow': 'hollow-body-hold',
+  'hollow-body': 'hollow-body-hold',
+  'montees-jambes': 'abs-leg-raises',
+  'montees-de-jambes': 'abs-leg-raises',
+  'leg-raise': 'abs-leg-raises',
+  'leg-raises': 'abs-leg-raises',
+  'planche-gauche': 'abs-side-plank-left',
+  'planche-cote-gauche': 'abs-side-plank-left',
+  'planche-droite': 'abs-side-plank-right',
+  'planche-cote-droite': 'abs-side-plank-right',
+  'planche-face': 'abs-front-plank',
+  'planche-abdos': 'abs-front-plank',
+  'gainage': 'abs-front-plank',
+  'russian-twist': 'abs-russian-twists',
+  'russian-twists': 'abs-russian-twists',
+  'boat-hold': 'abs-boat-hold',
+  'bateau': 'abs-boat-hold',
+};
+
+const MATCH_STOPWORDS = new Set([
+  'de',
+  'du',
+  'des',
+  'la',
+  'le',
+  'les',
+  'en',
+  'au',
+  'aux',
+  'et',
+  'ou',
+  'sur',
+  'a',
+  'pour',
+  'par',
+  'avec',
+  'sans',
+]);
+
+function normalizeTokenText(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function tokenizeNormalized(raw: string): string[] {
+  return normalizeTokenText(raw)
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 2 && !MATCH_STOPWORDS.has(tok));
+}
+
+function buildExerciseMatchTokens(ex: Exercise): Set<string> {
+  const combined = [
+    ex.id.replace(/-/g, ' '),
+    ex.shortName,
+    ex.name,
+    ex.standardName ?? '',
+  ].join(' ');
+  return new Set(tokenizeNormalized(combined));
+}
+
+const EXERCISE_TOKEN_INDEX = EXERCISE_CATALOG.map((exercise) => ({
+  exercise,
+  tokens: buildExerciseMatchTokens(exercise),
+  shortNorm: normalizeTokenText(exercise.shortName),
+  standardNorm: normalizeTokenText(exercise.standardName ?? ''),
+}));
+
+export function resolveExerciseCandidate(rawId: string, rawName?: string): Exercise | null {
+  const trimmedId = rawId.trim();
+  if (trimmedId) {
+    const exact = CATALOG_BY_ID.get(trimmedId);
+    if (exact) return exact;
+  }
+
+  for (const candidate of [trimmedId, rawName?.trim() ?? '']) {
+    if (!candidate) continue;
+    const norm = normalizeTokenText(candidate);
+    if (!norm) continue;
+    const slug = norm.replace(/\s+/g, '-');
+    const aliasId = EXERCISE_ALIAS_TO_ID[slug];
+    if (aliasId) {
+      const aliased = CATALOG_BY_ID.get(aliasId);
+      if (aliased) return aliased;
+    }
+    const directSlugMatch = CATALOG_BY_ID.get(slug);
+    if (directSlugMatch) return directSlugMatch;
+  }
+
+  const queryNorm = normalizeTokenText(`${trimmedId.replace(/-/g, ' ')} ${rawName ?? ''}`);
+  const queryTokens = Array.from(new Set(tokenizeNormalized(queryNorm)));
+  if (queryTokens.length === 0) return null;
+
+  let best: { exercise: Exercise; score: number } | null = null;
+  for (const entry of EXERCISE_TOKEN_INDEX) {
+    let matched = 0;
+    for (const tok of queryTokens) {
+      if (entry.tokens.has(tok)) {
+        matched += 1;
+      } else if (tok.length >= 4) {
+        const singular = tok.endsWith('s') ? tok.slice(0, -1) : tok;
+        for (const exTok of entry.tokens) {
+          const exSing = exTok.length >= 4 && exTok.endsWith('s') ? exTok.slice(0, -1) : exTok;
+          if (singular === exSing) {
+            matched += 1;
+            break;
+          }
+        }
+      }
+    }
+    if (matched === 0) continue;
+
+    const queryCoverage = matched / queryTokens.length;
+    const dice = (2 * matched) / (queryTokens.length + entry.tokens.size);
+    const nameContainsBonus =
+      (entry.shortNorm && queryNorm.includes(entry.shortNorm)) ||
+      (entry.standardNorm && queryNorm.includes(entry.standardNorm))
+        ? 0.25
+        : 0;
+    const score = Math.max(queryCoverage * 0.85, dice) + nameContainsBonus;
+
+    if (score >= 0.6 && (!best || score > best.score)) {
+      best = { exercise: entry.exercise, score };
+    }
+  }
+
+  return best?.exercise ?? null;
+}
 
 function coerceInt(val: unknown, fallback: number, min: number, max: number): number {
   const n = typeof val === 'number' ? val : Number(val);
@@ -1105,7 +1323,7 @@ function coerceFloat(val: unknown, min: number, max: number): number | undefined
   return Math.min(max, Math.max(min, Math.round(n * 10) / 10));
 }
 
-function normalizeParsedWorkoutLogCandidate(
+export function normalizeParsedWorkoutLogCandidate(
   raw: unknown,
   durationMinHint?: number,
 ): unknown {
@@ -1139,19 +1357,19 @@ function normalizeParsedWorkoutLogCandidate(
     .map((entry) => {
       if (typeof entry !== 'object' || entry === null) return null;
       const exObj = entry as Record<string, unknown>;
-      const exId = typeof exObj.exerciseId === 'string' ? exObj.exerciseId.trim() : '';
-      if (!VALID_EXERCISE_ID_SET.has(exId)) return null;
-      const exName =
-        typeof exObj.exerciseName === 'string' && exObj.exerciseName.trim()
-          ? exObj.exerciseName.trim().slice(0, 120)
-          : exId;
+      const rawExId = typeof exObj.exerciseId === 'string' ? exObj.exerciseId.trim() : '';
+      const rawExName = typeof exObj.exerciseName === 'string' ? exObj.exerciseName.trim() : '';
+      const resolved = resolveExerciseCandidate(rawExId, rawExName);
+      if (!resolved) return null;
+
       const rawSets = Array.isArray(exObj.sets) ? exObj.sets : [];
       const sets = rawSets
         .map((s) => {
           if (typeof s !== 'object' || s === null) return null;
           const setObj = s as Record<string, unknown>;
           const loadKg = coerceFloat(setObj.loadKg, 0, 200);
-          const rpe = coerceFloat(setObj.rpe, 1, 10);
+          const rawRpe = coerceFloat(setObj.rpe, 1, 10);
+          const rpe = rawRpe !== undefined ? Math.round(rawRpe * 2) / 2 : undefined;
           const notes =
             typeof setObj.notes === 'string' && setObj.notes.trim()
               ? setObj.notes.trim().slice(0, 180)
@@ -1168,9 +1386,27 @@ function normalizeParsedWorkoutLogCandidate(
         .slice(0, 12);
 
       if (sets.length === 0) return null;
+
+      // Auto-promote bodyweight variants to their weighted counterpart when a load > 0 is reported.
+      const hasAddedLoad = sets.some((s) => (s.loadKg ?? 0) > 0);
+      let finalExercise = resolved;
+      if (hasAddedLoad) {
+        if (resolved.id === 'strict-muscle-up' || resolved.id === 'mu-band-strict') {
+          finalExercise = CATALOG_BY_ID.get('weighted-muscle-up') ?? resolved;
+        } else if (resolved.id === 'bw-pullup-volume' || resolved.id === 'explosive-pullup-bw') {
+          finalExercise = CATALOG_BY_ID.get('weighted-pullup') ?? resolved;
+        }
+      }
+
+      const circuitLabel =
+        typeof exObj.circuitLabel === 'string' && exObj.circuitLabel.trim()
+          ? exObj.circuitLabel.trim().slice(0, 60)
+          : undefined;
+
       return {
-        exerciseId: exId,
-        exerciseName: exName,
+        exerciseId: finalExercise.id,
+        exerciseName: finalExercise.shortName.slice(0, 120),
+        ...(circuitLabel ? { circuitLabel } : {}),
         sets,
       };
     })
@@ -1184,7 +1420,7 @@ function normalizeParsedWorkoutLogCandidate(
     const validLights = new Set(['green', 'yellow', 'red']);
     climbingLog = {
       durationMin: coerceInt(cl.durationMin ?? obj.durationMin ?? durationMinHint, 90, 15, 300),
-      intensityRpe: coerceFloat(cl.intensityRpe, 1, 10) ?? 7,
+      intensityRpe: coerceInt(cl.intensityRpe, 7, 1, 10),
       dominantStyle:
         typeof cl.dominantStyle === 'string' && validStyles.has(cl.dominantStyle)
           ? cl.dominantStyle
@@ -1220,7 +1456,12 @@ function normalizeParsedWorkoutLogCandidate(
       typeof obj.detectionNote === 'string' && obj.detectionNote.trim()
         ? obj.detectionNote.trim().slice(0, 320)
         : 'Séance déduite depuis ton résumé.',
-    durationMin: coerceInt(obj.durationMin ?? durationMinHint, 60, 5, 240),
+    durationMin: coerceInt(
+      climbingLog ? climbingLog.durationMin : (obj.durationMin ?? durationMinHint),
+      kind === 'climbing' ? 90 : 60,
+      kind === 'climbing' ? 15 : 5,
+      240,
+    ),
     postFeedback,
     ...(typeof obj.summaryNotes === 'string' && obj.summaryNotes.trim()
       ? { summaryNotes: obj.summaryNotes.trim().slice(0, 1000) }
@@ -1228,6 +1469,26 @@ function normalizeParsedWorkoutLogCandidate(
     exercises,
     ...(climbingLog ? { climbingLog } : {}),
   };
+}
+
+function buildCompactCatalogIndex(activeExerciseIds?: string[]): string {
+  const activeSet = new Set(activeExerciseIds ?? []);
+  const ordered = [...EXERCISE_CATALOG].sort(
+    (a, b) => Number(activeSet.has(b.id)) - Number(activeSet.has(a.id)),
+  );
+  return ordered
+    .map((ex) => {
+      const tag =
+        ex.metricType === 'weighted_reps'
+          ? 'lesté'
+          : ex.metricType === 'isometric_sec'
+            ? 'iso'
+            : 'pdc';
+      const star = activeSet.has(ex.id) ? '★ ' : '';
+      const std = ex.standardName && ex.standardName !== ex.shortName ? ` | ${ex.standardName}` : '';
+      return `- ${star}${ex.id} | ${ex.shortName}${std} [${tag}]`;
+    })
+    .join('\n');
 }
 
 export async function parseWorkoutLogWithAi(
@@ -1240,6 +1501,7 @@ export async function parseWorkoutLogWithAi(
         `- ${t.id} : "${t.name}" (${t.baseSessionType}) [exos: ${t.exerciseIds.join(', ')}]`,
     )
     .join('\n');
+  const catalogIndex = buildCompactCatalogIndex(input.activeExerciseIds);
 
   const prompt = `Transforme ce compte-rendu d'entraînement dicté ou écrit en journal structuré complet.
 
@@ -1256,38 +1518,25 @@ Compte-rendu de l'athlète :
 ${input.transcript}
 """
 
-IDs d'exercices valides (utilise UNIQUEMENT ces IDs, ne jamais en inventer) :
-${VALID_EXERCISE_IDS.join(', ')}
+Catalogue complet d'exercices (utilise UNIQUEMENT ces IDs exacts ; ★ = exercices du pool focus actif à privilégier en cas d'ambiguïté) :
+${catalogIndex}
 
-Repères de correspondance français → ID exact :
-- tractions lestées -> weighted-pullup
-- dips lestés -> weighted-dip
-- muscle up (strict / clean) -> strict-muscle-up
-- tractions 1 bras élastique -> band-one-arm-pullup
-- traction archée / archer pullup -> archer-pullup
-- high pull / tirage haut explosif -> mu-explosive-high-pull
-- traction poids de corps / volume -> bw-pullup-volume
-- suspension / dead hang -> active-dead-hang
-- adv tuck / advanced tuck planche -> adv-tuck-planche
-- tuck planche hold -> tuck-planche-hold
-- tuck planche push up / PU -> tuck-planche-pushup
-- planche lean (avec ou sans mur) -> wall-toe-planche-lean
-- pike push up -> elevated-pike-pushup
-- chest to wall hspu / hspu mur -> chest-to-wall-hspu
-- handstand dos au mur -> hs-back-to-wall
-- handstand ventre au mur -> hs-chest-to-wall-line
-- handstand libre -> freestanding-handstand
-- tuck handstand -> hs-tuck-hold
-- front lever tuck -> fl-tuck-hold-bonus
-- l-sit sol -> abs-lsit-floor | l-sit barre/parallèles -> abs-bar-lsit | dragon flag -> abs-dragon-flag
-- circuit abdos 30/10 -> abs-lsit-floor, abs-leg-raises, abs-side-plank-left, abs-side-plank-right, abs-front-plank, abs-russian-twists, abs-boat-hold
-
-Règles strictes :
-1. Déduis la séance RÉELLEMENT effectuée (même si différente de celle lancée). Si c'est une séance d'escalade / bloc sans musculation principale, renvoie kind: "climbing" et remplis climbingLog.
-2. Développe chaque notation compacte en vraies séries : ex. "4×5 à 35 kg" → 4 objets dans sets avec loadKg: 35, repsOrSec: 5. Pour un hold "3×10s" → 3 objets avec repsOrSec: 10.
-3. Si l'athlète signale kipping, échec, amplitude courte ou "no rep", mets isClean: false sur les séries concernées.
-4. Mets differsFromLaunched: true si la séance déduite ne correspond pas à celle initialement lancée, et explique pourquoi dans detectionNote.
-5. Réponds EXCLUSIVEMENT en JSON valide respectant exactement :
+Règles strictes d'interprétation du français oral :
+1. Déduis la séance RÉELLEMENT effectuée (même si différente de celle lancée). Si c'est une séance d'escalade / bloc sans musculation principale, renvoie kind: "climbing" et remplis climbingLog (durationMin 15..300, intensityRpe entier 1..10).
+2. Ne mentionne et n'invente JAMAIS un exercice absent du compte-rendu. Si l'athlète référence une séance type par son nom (ex. "j'ai fait ma Pull Force"), sers-toi des exercices de cette séance uniquement s'il dit l'avoir faite en entier.
+3. Développe les notations orales françaises en vraies séries :
+   - "4×5 à 35 kg", "4 fois 5 à 35" → 4 objets dans sets avec loadKg: 35, repsOrSec: 5.
+   - "4 séries de 10 secondes", "3×10s" → 4/3 objets avec repsOrSec: 10.
+   - "5-4-4" ou "5, 4, 4 reps" → 3 objets avec repsOrSec: 5, 4, 4.
+   - "PDC" / "poids de corps" → loadKg: 0.
+   - "1h15" → durationMin: 75, "1h45" → durationMin: 105.
+   - "top set / montée progressive" → conserve la charge et les reps mentionnées (en distinguant éventuellement échauffement/back-off).
+4. Si une charge > 0 kg est indiquée sur un Muscle-Up ou une traction, choisis l'ID lesté (weighted-muscle-up, weighted-pullup, weighted-dip).
+5. Si plusieurs exercices s'enchaînent en circuit ("circuit 3 tours : X, Y, Z"), renseigne le même champ "circuitLabel" (ex. "Circuit Push") sur chacun de ces exercices contigus.
+6. Distingue clairement "planche" calisthénie (tuck-planche-hold, adv-tuck-planche, wall-toe-planche-lean) de "planche abdos / gainage" (abs-front-plank, abs-side-plank-left, abs-side-plank-right).
+7. Si l'athlète signale kipping, échec, amplitude courte ou "no rep", mets isClean: false sur les séries concernées.
+8. Mets differsFromLaunched: true si la séance déduite ne correspond pas à celle initialement lancée, et explique pourquoi dans detectionNote.
+9. Réponds EXCLUSIVEMENT en JSON valide respectant exactement :
 {
   "kind": "workout" | "climbing",
   "inferredTemplateId": "string optionnel",
@@ -1302,6 +1551,7 @@ Règles strictes :
     {
       "exerciseId": "id valide",
       "exerciseName": "nom français clair",
+      "circuitLabel": "string optionnel si en circuit",
       "sets": [
         { "loadKg": 0..200, "repsOrSec": 1..300, "isClean": true/false, "rpe": 1..10, "notes": "optionnel" }
       ]
@@ -1324,6 +1574,9 @@ Règles strictes :
       parts: [{ text: prompt }],
       temperature: 0.1,
       models: GEMINI_MODEL_CANDIDATES,
+      timeoutMs: 22_000,
+      totalTimeoutMs: 55_000,
+      maxOutputTokens: 3200,
     },
     ParsedWorkoutLogResultSchema,
     (raw) => normalizeParsedWorkoutLogCandidate(raw, input.durationMinHint),

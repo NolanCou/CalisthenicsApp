@@ -1403,16 +1403,17 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       const isUpdate =
         climbingLogs.some((item) => item.id === id) || sameDayDuplicates.length > 0;
 
+      const cleanNotes = input.notes?.trim().slice(0, 400);
       const record: ClimbingLog = {
         id,
         ownerId: activeUser.uid,
         loggedAt,
-        durationMin: input.durationMin,
-        intensityRpe: input.intensityRpe,
+        durationMin: Math.min(360, Math.max(15, Math.round(input.durationMin))),
+        intensityRpe: Math.min(10, Math.max(1, Math.round(input.intensityRpe))),
         dominantStyle: input.dominantStyle,
         fingersState: input.fingersState,
         elbowsState: input.elbowsState,
-        ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
+        ...(cleanNotes ? { notes: cleanNotes } : {}),
       };
       const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
         (batch) => {
@@ -1679,11 +1680,24 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     async (session: WorkoutSession): Promise<boolean> => {
       const activeUser = await ensureSignedIn();
       if (!activeUser) return false;
+      const cleanTitle = (session.title.trim() || 'Séance').slice(0, 120);
+      const cleanNotes = session.notes?.trim().slice(0, 1000);
+      const cleanDuration =
+        session.durationMin !== undefined
+          ? Math.min(360, Math.max(5, Math.round(session.durationMin)))
+          : undefined;
       const record: WorkoutSession = {
         ...session,
         ownerId: activeUser.uid,
+        title: cleanTitle,
+        ...(cleanDuration !== undefined ? { durationMin: cleanDuration } : {}),
+        exercises: session.exercises.slice(0, 16),
+        ...(cleanNotes ? { notes: cleanNotes } : {}),
         updatedAt: new Date().toISOString(),
       };
+      if (!cleanNotes) {
+        delete record.notes;
+      }
       try {
         await setDoc(
           doc(db, 'workout_sessions', scopedDocId(activeUser.uid, record.id)),
@@ -1712,13 +1726,17 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       notes?: string,
     ): Promise<boolean> => {
       const now = new Date().toISOString();
+      const mergedNotes = (notes?.trim() || session.notes?.trim() || '').slice(0, 1000);
       const completed: WorkoutSession = {
         ...session,
         postFeedback: feedback,
-        notes: notes?.trim() || session.notes,
+        ...(mergedNotes ? { notes: mergedNotes } : {}),
         completedAt: now,
         updatedAt: now,
       };
+      if (!mergedNotes) {
+        delete completed.notes;
+      }
       const ok = await saveWorkoutSession(completed);
       if (ok) {
         setSessionSwaps({});
@@ -2566,11 +2584,15 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         ).slice(0, 40),
       };
       const exists = trainingConfig.templates.some((t) => t.id === normalizedTemplate.id);
+      if (!exists && trainingConfig.templates.length >= 30) {
+        showNotice('Limite atteinte (30 séances maximum). Supprime une séance perso avant d’en ajouter une.');
+        return false;
+      }
       const nextTemplates = exists
         ? trainingConfig.templates.map((t) =>
             t.id === normalizedTemplate.id ? normalizedTemplate : t,
           )
-        : [...trainingConfig.templates, normalizedTemplate].slice(0, 30);
+        : [...trainingConfig.templates, normalizedTemplate];
       const nextConfig: TrainingManagerConfig = {
         ...trainingConfig,
         templates: nextTemplates,
@@ -2581,7 +2603,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         `Séance « ${normalizedTemplate.shortName} » enregistrée.`,
       );
     },
-    [persistTrainingConfig, trainingConfig],
+    [persistTrainingConfig, showNotice, trainingConfig],
   );
 
   const deleteWorkoutTemplate = useCallback(

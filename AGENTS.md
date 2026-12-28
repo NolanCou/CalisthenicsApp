@@ -13,8 +13,8 @@ Ce dépôt héberge **Apex Calisthenics**, une PWA mobile-first de suivi et de p
 ├── public/                          # Manifest PWA, Service Worker et icônes iOS
 ├── server/
 │   ├── firebase-admin.ts            # Initialisation Admin SDK + verifyIdToken
-│   ├── ai-coach.ts                  # Client @google/genai (AI Studio & Vertex Express AQ.*) + prompts structurés
-│   └── index.ts                     # Express API (/api/health, /api/ai/* dont parse-workout-log, /api/account/training-config) + static dist/
+│   ├── ai-coach.ts                  # Client @google/genai (AI Studio & Vertex Express AQ.*) + prompts structurés + transcription audio
+│   └── index.ts                     # Express API (/api/health, /api/ai/* dont transcribe-audio & parse-workout-log, /api/account/training-config) + static dist/
 ├── src/
 │   ├── domain/                      # MOTEUR MÉTIER 100 % PUR (zéro dépendance React/Firebase/Node)
 │   │   ├── schemas.ts               # Contrats Zod partagés client / serveur / IA (templates, circuits, config, logs IA)
@@ -27,7 +27,7 @@ Ce dépôt héberge **Apex Calisthenics**, une PWA mobile-first de suivi et de p
 │   │   ├── cycle.ts                 # Cycles flexibles N jours (3–28 j), moveCycleSlot, validation & optimisation
 │   │   ├── cycle-progression.ts     # Bases de cycle stables, échelles variantes, %1RM, actualisation perfs, Deload & rollback 1 étape
 │   │   ├── workout-generator.ts     # Génération séance, zones d'échauffement, builder log IA & mode Express
-│   │   ├── templates.ts             # 10 séances types + helpers circuits/réordonnancement/shortName + pool focus initial (32 exos actifs)
+│   │   ├── templates.ts             # 10 séances types + helpers circuits/réordonnancement/shortName/buildTemplateFromAiLog + pool focus initial
 │   │   ├── stats.ts                 # Statistiques cumulées, équivalents fun & jalons/badges
 │   │   └── index.ts                 # Exports publics propres du moteur
 │   ├── data/
@@ -39,6 +39,7 @@ Ce dépôt héberge **Apex Calisthenics**, une PWA mobile-first de suivi et de p
 │   │   ├── training-store.tsx       # Provider React synchronisé Firestore (deferred sign-in, zéro fallback guest)
 │   │   ├── use-pointer-reorder.ts   # Hook drag-and-drop par insertion GPU (Cycle & Séances)
 │   │   ├── export-import.ts         # Export / Import JSON complet validé par Zod
+│   │   ├── audio-recorder.ts        # Enregistrement MediaRecorder multi-plateforme (iOS mp4 / Chrome webm) pour dictée IA
 │   │   ├── audio-wakelock.ts        # Bips Web Audio API débloqués au 1er tap iOS + Screen Wake Lock
 │   │   ├── video-keyframes.ts       # Extraction adaptative 2 passes sensible au mouvement + trim (12–36 frames JPEG)
 │   │   └── form-video-vault.ts      # Coffre IndexedDB local des 15 clips vidéo récents (comparateur ralenti)

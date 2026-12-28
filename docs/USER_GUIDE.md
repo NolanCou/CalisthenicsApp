@@ -23,7 +23,7 @@ Un bandeau **Aujourd'hui** en haut de l'écran affiche le jour du cycle (`Jour X
 
 1. **Écran de lancement** : affiche le jour du cycle, la base active (`Base #N` / `Deload actif`), un badge de rappel si une séance a déjà été enregistrée aujourd'hui, le nombre d'exercices et la durée estimée. Toute modification enregistrée dans **Setup → Séances** se reflète immédiatement ici. Il permet de :
    - démarrer la séance prévue en 1 tap (directement sur le 1er exercice principal après le résumé de **zone d'échauffement**),
-   - **dicter ou écrire librement ta séance à l'IA** (`Dicter / Logger par IA`) : l'IA déduit automatiquement quelle séance a réellement été effectuée (même différente de celle lancée) et pré-remplit les séries/charges,
+   - **dicter ou écrire librement ta séance à l'IA** (`Dicter / Logger par IA`) : le bouton **`Dicter`** enregistre l'audio directement (compatible iPhone), transcrit en français et déduit la séance réellement effectuée. Avant de valider, tu peux **modifier librement** le titre, le type, la durée, le ressenti, remplacer/ajouter/retirer des exercices et ajuster chaque série (lest, reps/secondes, `Clean`/`No-rep`, RPE), puis choisir **`Valider et enregistrer`**, **`Ouvrir et modifier dans la séance`** ou **`Ajouter au gestionnaire de séances`** (hors cycle),
    - activer le mode **Express (~40 min)** pour une séance condensée,
    - choisir une séance via le sélecteur unifié (**`Mon cycle`** ou **`Toutes`** pour accéder aux séances libres : *Abdos 30/10*, *Abdos Feeling*, *Lesté Top Set*, *Front Lever*, *Équilibre HS*, *Libre / Test*, ou séances personnalisées),
    - ajouter un **complément abdos** (*Feeling* ou *Circuit 30/10*) en fin de séance,
@@ -36,7 +36,7 @@ Un bandeau **Aujourd'hui** en haut de l'écran affiche le jour du cycle (`Jour X
    - Validation rapide avec retour haptique discret, bouton **`Tout cocher / Tout décocher`** pour les séries de travail, et saisie directe au clavier numérique ou via `−/+` sur les répétitions, secondes et charges de lest.
    - Badges contextuels (`Deload`, `% 1RM`, `Variante auto`), accès rapide à **`Guide & Schéma`** (nom standardisé, schéma SVG 2 étapes y compris échauffements, préhab et abdos, lien démo vidéo, checklist *Rep Clean*) et **`Changer`** (clips récents, analyse IA, swap, bascule **Actif / En réserve** dans le Focus Pool, retrait du jour).
    - **Chronos intégrés** : repos automatique, maintien isométrique et intervalle `30s / 10s`.
-3. **Bilan de fin de séance** : résumé chiffré, durée éditable au clavier ou via raccourcis, bouton **`Dicter à l'IA ce que j'ai fait`**, difficulté perçue globale et notes vocales.
+3. **Bilan de fin de séance** : résumé chiffré, durée éditable au clavier ou via raccourcis, bouton **`Dicter à l'IA ce que j'ai fait`**, difficulté perçue globale et notes vocales. Une fois enregistrée, le bouton **`Modifier cette séance`** permet de la rouvrir et la corriger sans créer de doublon.
 
 ---
 

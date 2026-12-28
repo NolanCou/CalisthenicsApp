@@ -14,12 +14,14 @@ import {
   CycleReviewRequestSchema,
   ParseWorkoutLogRequestSchema,
   SaveAiKeyRequestSchema,
+  TranscribeAudioRequestSchema,
   analyzeExerciseVideo,
   compareExerciseForm,
   detectKeyMode,
   generateCycleReview,
   parseWorkoutLogWithAi,
   runCoachChat,
+  transcribeWorkoutAudio,
   type KeyMode,
 } from './ai-coach.js';
 import { adminDb, verifyBearerToken } from './firebase-admin.js';
@@ -443,6 +445,52 @@ app.post('/api/ai/parse-workout-log', async (req: Request, res: Response) => {
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
     console.error('Parse workout log error:', msg);
+    const formatted = formatUpstreamError(error);
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+app.post('/api/ai/transcribe-audio', async (req: Request, res: Response) => {
+  const decoded = await requireAuth(req, res);
+  if (!decoded) {
+    return;
+  }
+  const resolved = await resolveUserApiKey(decoded.uid);
+  if (!resolved) {
+    res.status(400).json({
+      error:
+        'Aucune clé IA configurée. Ajoute ta clé dans l’onglet Coach pour activer la dictée vocale.',
+      code: 'MISSING_API_KEY',
+    });
+    return;
+  }
+
+  const rawBody =
+    typeof req.body === 'object' && req.body !== null
+      ? (req.body as Record<string, unknown>)
+      : {};
+  const rawMime = typeof rawBody.mimeType === 'string' ? rawBody.mimeType : '';
+  const cleanMime = rawMime.split(';')[0]?.trim().toLowerCase() ?? '';
+  const normalizedMime = cleanMime === 'audio/x-m4a' ? 'audio/m4a' : cleanMime;
+
+  const parsed = TranscribeAudioRequestSchema.safeParse({
+    ...rawBody,
+    mimeType: normalizedMime,
+  });
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Enregistrement audio invalide ou trop long (max ~2 min).',
+      details: parsed.error.issues.slice(0, 3),
+    });
+    return;
+  }
+
+  try {
+    const result = await transcribeWorkoutAudio(resolved.apiKey, parsed.data);
+    res.json(result);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error('Transcribe audio error:', msg);
     const formatted = formatUpstreamError(error);
     res.status(formatted.status).json({ error: formatted.message });
   }

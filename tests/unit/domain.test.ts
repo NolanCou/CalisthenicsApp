@@ -15,6 +15,7 @@ import {
   applyFeedbackModifier,
   assignBlockToCircuit,
   buildCompletedSessionFromAiLog,
+  buildTemplateFromAiLog,
   calculatePlateLoadout,
   calculateRelativeStrengthPercent,
   computeAdaptiveVideoFramePlan,
@@ -2542,6 +2543,135 @@ describe('Template circuits, reordering, sync invariants, and rolling cycle base
     const reverted = revertToPreviousCycleBaseline(cycleC, '2026-12-26T11:00:00.000Z');
     expect(reverted.currentBaseline?.id).toBe(baseB.id);
     expect(reverted.previousBaseline).toBeUndefined();
+  });
+
+  it('handles low RPE (3), oversized notes, markCompleted=false, and contiguous circuitLabel in buildCompletedSessionFromAiLog', () => {
+    const built = buildCompletedSessionFromAiLog(
+      {
+        kind: 'workout',
+        inferredSessionType: 'push_1_planche_hspu',
+        inferredTitle: 'Push circuit test',
+        differsFromLaunched: false,
+        detectionNote: 'Détectée.',
+        durationMin: 60,
+        postFeedback: 'calibrated',
+        summaryNotes: 'N'.repeat(1500),
+        exercises: [
+          {
+            exerciseId: 'adv-tuck-planche',
+            exerciseName: 'Adv Tuck Planche',
+            circuitLabel: 'Circuit Push',
+            sets: [
+              { repsOrSec: 6, isClean: true, rpe: 3 },
+              { repsOrSec: 6, isClean: true, rpe: 8.2 },
+            ],
+          },
+          {
+            exerciseId: 'elevated-pike-pushup',
+            exerciseName: 'Elevated Pike PU',
+            circuitLabel: 'circuit push',
+            sets: [
+              { repsOrSec: 6, isClean: true, rpe: 7.5 },
+              { repsOrSec: 5, isClean: false, rpe: 9 },
+            ],
+          },
+        ],
+      },
+      {
+        ownerId: 'preview-athlete',
+        scheduledDate: '2026-12-28',
+        equipmentProfileId: 'eq-street',
+        catalog: EXERCISE_CATALOG,
+        nowIso: NOW_ISO,
+        markCompleted: false,
+      },
+    );
+
+    expect(WorkoutSessionSchema.parse(built)).toBeTruthy();
+    expect(built.completedAt).toBeUndefined();
+    expect(built.notes?.length).toBe(1000);
+    expect(built.exercises[0].sets[0].rpe).toBe(3);
+    expect(built.exercises[0].sets[1].rpe).toBe(8);
+    expect(built.exercises[0].circuitGroupId).toBeDefined();
+    expect(built.exercises[0].circuitGroupId).toBe(built.exercises[1].circuitGroupId);
+  });
+
+  it('converts AI-logged workouts into valid WorkoutTemplates via buildTemplateFromAiLog with bounds clamping and category detection', () => {
+    const customTpl = buildTemplateFromAiLog(
+      {
+        kind: 'workout',
+        inferredSessionType: 'pull_force_mu',
+        inferredTitle: 'Pull Express — Top Set & Suspensions',
+        differsFromLaunched: false,
+        detectionNote: 'Ok.',
+        durationMin: 5,
+        postFeedback: 'calibrated',
+        exercises: [
+          {
+            exerciseId: 'weighted-pullup',
+            exerciseName: 'Weighted Pull-Up',
+            sets: Array.from({ length: 10 }, () => ({
+              loadKg: 30,
+              repsOrSec: 3,
+              isClean: true,
+            })),
+          },
+          {
+            exerciseId: 'archer-pullup',
+            exerciseName: 'Archer Pull-Ups',
+            circuitLabel: 'Circuit Fin',
+            sets: [{ repsOrSec: 5, isClean: true }, { repsOrSec: 6, isClean: true }, { repsOrSec: 7, isClean: true }],
+          },
+          {
+            exerciseId: 'active-dead-hang',
+            exerciseName: 'Suspensions barre',
+            circuitLabel: 'Circuit Fin',
+            sets: [{ repsOrSec: 30, isClean: true }, { repsOrSec: 40, isClean: true }, { repsOrSec: 50, isClean: true }],
+          },
+        ],
+      },
+      EXERCISE_CATALOG,
+      { id: 'tpl-custom-test-1', nowIso: NOW_ISO },
+    );
+
+    expect(WorkoutTemplateSchema.parse(customTpl)).toBeTruthy();
+    expect(customTpl.isDefault).toBe(false);
+    expect(customTpl.category).toBe('custom');
+    expect(customTpl.durationMin).toBe(10);
+    expect(customTpl.shortName).toBe('Pull Express');
+    expect(customTpl.blocks[0].sets).toBe(8);
+    expect(customTpl.blocks[0].targetLoadKg).toBe(30);
+    expect(customTpl.blocks[1].repsOrSec).toBe(6);
+    expect(customTpl.blocks[1].circuitGroupId).toBe(customTpl.blocks[2].circuitGroupId);
+
+    const absTpl = buildTemplateFromAiLog(
+      {
+        kind: 'workout',
+        inferredSessionType: 'bonus_6',
+        inferredTitle: 'Abdos express',
+        differsFromLaunched: false,
+        detectionNote: 'Ok.',
+        durationMin: 240,
+        postFeedback: 'calibrated',
+        exercises: [
+          {
+            exerciseId: 'abs-lsit-floor',
+            exerciseName: 'L-Sit',
+            sets: [{ repsOrSec: 20, isClean: true }],
+          },
+          {
+            exerciseId: 'abs-dragon-flag',
+            exerciseName: 'Dragon Flag',
+            sets: [{ repsOrSec: 5, isClean: true }],
+          },
+        ],
+      },
+      EXERCISE_CATALOG,
+      { id: 'tpl-abs-test-1', nowIso: NOW_ISO },
+    );
+    expect(WorkoutTemplateSchema.parse(absTpl)).toBeTruthy();
+    expect(absTpl.category).toBe('abs');
+    expect(absTpl.durationMin).toBe(180);
   });
 });
 

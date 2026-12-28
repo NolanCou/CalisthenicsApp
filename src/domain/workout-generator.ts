@@ -1356,9 +1356,11 @@ export function buildCompletedSessionFromAiLog(
     blockSnapshot?: TrainingBlock;
     catalog: Exercise[];
     nowIso?: string;
+    markCompleted?: boolean;
   },
 ): WorkoutSession {
   const nowIso = params.nowIso ?? new Date().toISOString();
+  const markCompleted = params.markCompleted ?? true;
   const catalogMap = new Map(params.catalog.map((e) => [e.id, e]));
   const sessionId = `ai-log-${Date.now().toString(36)}`;
 
@@ -1371,6 +1373,10 @@ export function buildCompletedSessionFromAiLog(
       : 'bonus_6';
 
   const blocks: PlannedExerciseBlock[] = [];
+  let prevCircuitKey: string | null = null;
+  let currentCircuitGroupId: string | undefined;
+  let circuitCounter = 0;
+
   for (const entry of parsed.exercises) {
     if (blocks.length >= 16) break;
     const ex = catalogMap.get(entry.exerciseId);
@@ -1387,12 +1393,40 @@ export function buildCompletedSessionFromAiLog(
               ? 'accessory_core_prehab'
               : 'main';
 
+    const rawCircuitLabel = entry.circuitLabel?.trim();
+    const normCircuitKey = rawCircuitLabel ? rawCircuitLabel.toLowerCase().replace(/\s+/g, ' ') : null;
+    let circuitMeta: Pick<
+      PlannedExerciseBlock,
+      'circuitGroupId' | 'circuitLabel' | 'circuitRounds' | 'circuitMode'
+    > = {};
+
+    if (rawCircuitLabel && normCircuitKey) {
+      if (normCircuitKey !== prevCircuitKey) {
+        circuitCounter += 1;
+        currentCircuitGroupId = `ai-circuit-${circuitCounter}`;
+        prevCircuitKey = normCircuitKey;
+      }
+      circuitMeta = {
+        circuitGroupId: currentCircuitGroupId,
+        circuitLabel: truncate(rawCircuitLabel, 80),
+        circuitRounds: clampInt(entry.sets.length, 1, 6),
+        circuitMode: 'rounds',
+      };
+    } else {
+      prevCircuitKey = null;
+      currentCircuitGroupId = undefined;
+    }
+
     const sets: WorkoutSet[] = entry.sets.slice(0, 12).map((s, sIdx) => {
       const loadKg =
         ex.metricType === 'weighted_reps'
           ? Math.max(0, Math.min(200, Math.round((s.loadKg ?? 0) * 10) / 10))
           : 0;
       const repsOrSec = clampInt(s.repsOrSec, 1, 300);
+      const roundedRpe =
+        s.rpe !== undefined && Number.isFinite(s.rpe)
+          ? Math.max(1, Math.min(10, Math.round(s.rpe * 2) / 2))
+          : undefined;
       return {
         id: `${sessionId}-${blocks.length + 1}-${sIdx + 1}`,
         exerciseId: ex.id,
@@ -1404,8 +1438,7 @@ export function buildCompletedSessionFromAiLog(
         actualRepsOrSec: repsOrSec,
         tempoOrPauseTag: ex.metricType === 'isometric_sec' ? 'strict_iso' : 'standard',
         isClean: s.isClean,
-        ...(s.rpe !== undefined ? { rpe: Math.max(1, Math.min(10, s.rpe)) } : {}),
-        ...(s.notes ? { notes: truncate(s.notes, 200) } : {}),
+        ...(roundedRpe !== undefined ? { rpe: roundedRpe } : {}),
         restSec: ex.defaultRestSec,
         completedAt: nowIso,
       };
@@ -1416,9 +1449,16 @@ export function buildCompletedSessionFromAiLog(
       exerciseId: ex.id,
       section,
       progressionCue: 'Enregistré depuis ton compte-rendu dicté / écrit.',
+      ...circuitMeta,
       sets,
     });
   }
+
+  if (blocks.length === 0) {
+    throw new Error('Aucun exercice reconnu dans le catalogue.');
+  }
+
+  const trimmedNotes = parsed.summaryNotes?.trim();
 
   return WorkoutSessionSchema.parse({
     id: sessionId,
@@ -1433,9 +1473,9 @@ export function buildCompletedSessionFromAiLog(
     durationMin: clampInt(parsed.durationMin, 5, 360),
     exercises: blocks,
     postFeedback: parsed.postFeedback,
-    ...(parsed.summaryNotes?.trim() ? { notes: truncate(parsed.summaryNotes.trim(), 1000) } : {}),
+    ...(trimmedNotes ? { notes: truncate(trimmedNotes, 1000) } : {}),
     startedAt: nowIso,
-    completedAt: nowIso,
+    ...(markCompleted ? { completedAt: nowIso } : {}),
     updatedAt: nowIso,
   });
 }

@@ -173,6 +173,7 @@ export function WorkoutPage({
     toggleActiveExercise,
     swapExerciseForToday,
     assignTemplateToCycleDay,
+    saveWorkoutTemplate,
     completeWorkoutSession,
   } = useTraining();
 
@@ -272,9 +273,9 @@ export function WorkoutPage({
     [selectedTemplateId, workoutTemplates],
   );
 
-  // Synchronize draft session while in lobby (avoid wiping live sets while training!).
+  // Synchronize draft session while in lobby (avoid wiping live sets or completed summary!).
   useEffect(() => {
-    if (phase === 'active' || phase === 'summary') return;
+    if (phase !== 'lobby') return;
 
     let base: WorkoutSession | null = null;
     if (selectedTemplate) {
@@ -2073,6 +2074,23 @@ export function WorkoutPage({
                 <TrendingUp size={18} />
                 Voir mes Progrès &amp; Stats
               </Button>
+              {draftSession ? (
+                <Button
+                  id="completed-edit-session-btn"
+                  variant="secondary"
+                  fullWidth
+                  onClick={() => {
+                    const firstMainIdx = draftSession.exercises.findIndex((b) => b.section !== 'warmup');
+                    setActiveExerciseIndex(firstMainIdx >= 0 ? firstMainIdx : 0);
+                    setRestTimer(null);
+                    setPhase('active');
+                    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+                  }}
+                >
+                  <SlidersHorizontal size={16} />
+                  Modifier cette séance
+                </Button>
+              ) : null}
               <Button
                 variant="secondary"
                 fullWidth
@@ -2361,6 +2379,7 @@ export function WorkoutPage({
         onClose={() => setShowAiLogSheet(false)}
         templates={workoutTemplates}
         catalog={catalog}
+        activeExerciseIds={activeExerciseIds}
         launchedTemplateId={selectedTemplate?.id}
         launchedSessionTitle={draftSession?.title}
         durationMinHint={
@@ -2384,14 +2403,18 @@ export function WorkoutPage({
           }
           return ok;
         }}
-        onApplyToDraft={(builtSession, fb, notes) => {
+        onOpenInActiveWorkout={(builtSession, fb, notes) => {
           setDraftSession(builtSession);
           setDurationMin(builtSession.durationMin ?? durationMin);
           setFeedback(fb);
           setSessionNotes(notes ?? '');
-          setPhase('summary');
+          const firstMainIdx = builtSession.exercises.findIndex((b) => b.section !== 'warmup');
+          setActiveExerciseIndex(firstMainIdx >= 0 ? firstMainIdx : 0);
+          setRestTimer(null);
+          setPhase('active');
           window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
         }}
+        onSaveAsTemplate={saveWorkoutTemplate}
         onSaveClimbingLog={logClimbing}
         onOpenCoachTab={() => {
           onNavigateCoach?.();

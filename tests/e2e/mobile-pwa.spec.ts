@@ -186,6 +186,10 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     // Free session picker + AI dictation modal in Lobby
     await page.locator('#workout-ai-dictate-lobby-btn').click();
     await expect(page.locator('#ai-workout-log-sheet')).toBeVisible();
+    await expect(page.locator('#ai-log-mic-btn')).toBeVisible();
+    await expect(page.locator('#ai-log-transcript-input')).toBeVisible();
+    expect(await page.locator('#ai-workout-log-sheet').innerText()).not.toMatch(FORBIDDEN_TECH_TERMS);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBeFalsy();
     await page.locator('#ai-workout-log-sheet button[aria-label="Fermer"]').click();
 
     await page.locator('#workout-picker-scope-all').click();
@@ -237,6 +241,7 @@ test.describe('Apex Calisthenics Mobile PWA (iPhone 15 Pro 393x852)', () => {
     expect((await request.post('/api/ai/analyze-video', { data: { exerciseId: 'weighted-dip' } })).status()).toBe(401);
     expect((await request.post('/api/ai/compare-form', { data: { exerciseId: 'weighted-dip' } })).status()).toBe(401);
     expect((await request.post('/api/ai/parse-workout-log', { data: { transcript: '4x5 tractions 30 kg' } })).status()).toBe(401);
+    expect((await request.post('/api/ai/transcribe-audio', { data: { audioBase64: 'A'.repeat(120), mimeType: 'audio/mp4' } })).status()).toBe(401);
     expect((await request.post('/api/account/apply-migrations')).status()).toBe(401);
     expect((await request.get('/api/account/training-config')).status()).toBe(401);
     expect((await request.put('/api/account/training-config', { data: {} })).status()).toBe(401);

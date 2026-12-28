@@ -173,6 +173,8 @@ export function SectionHeader({
   );
 }
 
+const activeSheetClosers: Array<() => void> = [];
+
 export function Sheet({
   open,
   onClose,
@@ -188,18 +190,34 @@ export function Sheet({
   children: React.ReactNode;
   id?: string;
 }) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
+    const closer = () => onCloseRef.current();
+    activeSheetClosers.push(closer);
     document.body.style.overflow = 'hidden';
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (activeSheetClosers[activeSheetClosers.length - 1] === closer) {
+        e.stopPropagation();
+        closer();
+      }
+    };
     window.addEventListener('keydown', handleKey);
     return () => {
-      document.body.style.overflow = '';
+      const idx = activeSheetClosers.lastIndexOf(closer);
+      if (idx >= 0) {
+        activeSheetClosers.splice(idx, 1);
+      }
+      if (activeSheetClosers.length === 0) {
+        document.body.style.overflow = '';
+      }
       window.removeEventListener('keydown', handleKey);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -211,7 +229,10 @@ export function Sheet({
       aria-label={title}
       className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
       style={{ backgroundColor: 'var(--overlay)' }}
-      onClick={onClose}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
     >
       <div
         className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border p-5 sm:rounded-3xl"

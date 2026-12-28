@@ -299,7 +299,7 @@ export const WorkoutSetSchema = z.object({
   tempoOrPauseTag: TempoOrPauseTagSchema,
   assistanceCue: z.string().max(120).optional(),
   isClean: z.boolean(),
-  rpe: z.number().min(5).max(10).optional(),
+  rpe: z.number().min(1).max(10).optional(),
   restSec: z.number().int().min(0).max(360),
   completedAt: z.string().max(40).optional(),
 });
@@ -645,6 +645,7 @@ export type ParsedWorkoutSet = z.infer<typeof ParsedWorkoutSetSchema>;
 export const ParsedWorkoutExerciseSchema = z.object({
   exerciseId: z.string().min(1).max(120),
   exerciseName: z.string().min(1).max(120),
+  circuitLabel: z.string().max(60).optional(),
   sets: z.array(ParsedWorkoutSetSchema).min(1).max(12),
 });
 export type ParsedWorkoutExercise = z.infer<typeof ParsedWorkoutExerciseSchema>;

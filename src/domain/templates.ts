@@ -1,8 +1,11 @@
 import { createDefaultTrainingCycle } from './cycle.js';
-import type {
-  TrainingManagerConfig,
-  WorkoutTemplate,
-  WorkoutTemplateBlock,
+import {
+  WorkoutTemplateSchema,
+  type Exercise,
+  type ParsedWorkoutLogResult,
+  type TrainingManagerConfig,
+  type WorkoutTemplate,
+  type WorkoutTemplateBlock,
 } from './schemas.js';
 import type { TrainableSessionType } from './workout-generator.js';
 
@@ -919,6 +922,140 @@ export function healStaleTemplateShortNames(
       };
     }
     return tpl;
+  });
+}
+
+function clampTemplateInt(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function truncateTemplateText(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen - 1)}…`;
+}
+
+export function buildTemplateFromAiLog(
+  parsed: ParsedWorkoutLogResult,
+  catalog: Exercise[],
+  options?: { id?: string; nowIso?: string },
+): WorkoutTemplate {
+  const nowIso = options?.nowIso ?? new Date().toISOString();
+  const catalogMap = new Map(catalog.map((e) => [e.id, e]));
+  const templateId = options?.id ?? `tpl-custom-ai-${Date.now().toString(36)}`;
+
+  const blocks: WorkoutTemplateBlock[] = [];
+  const nonWarmupCategories: Exercise['category'][] = [];
+  let prevCircuitKey: string | null = null;
+  let currentCircuitGroupId: string | undefined;
+  let circuitCounter = 0;
+
+  for (const entry of parsed.exercises) {
+    if (blocks.length >= 16) break;
+    const ex = catalogMap.get(entry.exerciseId);
+    if (!ex || entry.sets.length === 0) continue;
+
+    const section: WorkoutTemplateBlock['section'] =
+      ex.movementPattern === 'warmup'
+        ? 'warmup'
+        : ex.category === 'handstand_skill'
+          ? 'handstand_fresh'
+          : ex.category === 'front_lever_bonus'
+            ? 'bonus_fl'
+            : ex.category === 'compression_core' || ex.category === 'prehab'
+              ? 'accessory_core_prehab'
+              : 'main';
+
+    if (section !== 'warmup') {
+      nonWarmupCategories.push(ex.category);
+    }
+
+    const sortedReps = entry.sets
+      .map((s) => s.repsOrSec)
+      .sort((a, b) => a - b);
+    const medianReps = sortedReps[Math.floor(sortedReps.length / 2)] ?? ex.repRangeMin;
+
+    const maxLoad = entry.sets.reduce(
+      (max, s) => Math.max(max, s.loadKg ?? 0),
+      0,
+    );
+    const targetLoadKg =
+      ex.metricType === 'weighted_reps' && maxLoad > 0
+        ? Math.min(200, Math.round(maxLoad * 10) / 10)
+        : undefined;
+
+    const rawCircuitLabel = entry.circuitLabel?.trim();
+    const normCircuitKey = rawCircuitLabel ? rawCircuitLabel.toLowerCase().replace(/\s+/g, ' ') : null;
+    let circuitMeta: Pick<
+      WorkoutTemplateBlock,
+      'circuitGroupId' | 'circuitLabel' | 'circuitRounds' | 'circuitMode' | 'circuitRestSec'
+    > = {};
+
+    if (rawCircuitLabel && normCircuitKey) {
+      if (normCircuitKey !== prevCircuitKey) {
+        circuitCounter += 1;
+        currentCircuitGroupId = `circuit-${templateId}-${circuitCounter}`;
+        prevCircuitKey = normCircuitKey;
+      }
+      circuitMeta = {
+        circuitGroupId: currentCircuitGroupId,
+        circuitLabel: truncateTemplateText(rawCircuitLabel, 80),
+        circuitRounds: clampTemplateInt(entry.sets.length, 1, 6),
+        circuitMode: 'rounds',
+        circuitRestSec: 90,
+      };
+    } else {
+      prevCircuitKey = null;
+      currentCircuitGroupId = undefined;
+    }
+
+    blocks.push({
+      exerciseId: ex.id,
+      section,
+      sets: clampTemplateInt(entry.sets.length, 1, 8),
+      repsOrSec: clampTemplateInt(medianReps, 1, 300),
+      restSec: clampTemplateInt(ex.defaultRestSec, 0, 360),
+      ...(targetLoadKg !== undefined ? { targetLoadKg } : {}),
+      ...circuitMeta,
+    });
+  }
+
+  if (blocks.length === 0) {
+    throw new Error('Aucun exercice valide pour créer un modèle de séance.');
+  }
+
+  const name = truncateTemplateText(
+    parsed.inferredTitle.trim() || 'Séance personnalisée',
+    100,
+  );
+  const shortName = deriveTemplateShortName(name);
+  const baseSessionType: TrainableSessionType =
+    parsed.inferredSessionType === 'pull_force_mu' ||
+    parsed.inferredSessionType === 'push_1_planche_hspu' ||
+    parsed.inferredSessionType === 'push_2_planche_dips' ||
+    parsed.inferredSessionType === 'bonus_6'
+      ? parsed.inferredSessionType
+      : 'bonus_6';
+
+  const isAbsOnly =
+    nonWarmupCategories.length > 0 &&
+    nonWarmupCategories.every((cat) => cat === 'compression_core');
+
+  const description = truncateTemplateText(
+    parsed.summaryNotes?.trim() || 'Séance ajoutée depuis le journal dicté IA.',
+    240,
+  );
+
+  return WorkoutTemplateSchema.parse({
+    id: templateId,
+    name,
+    shortName,
+    category: isAbsOnly ? 'abs' : 'custom',
+    baseSessionType,
+    description,
+    durationMin: clampTemplateInt(parsed.durationMin, 10, 180),
+    isDefault: false,
+    blocks,
+    updatedAt: nowIso,
   });
 }
 
